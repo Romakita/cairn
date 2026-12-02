@@ -268,7 +268,7 @@ export class SMBProvider implements BackupProvider {
       mountPoint = (await mount(share, user, password)).mountPoint;
     } catch (error) {
       const code = Number((error as { code?: unknown }).code);
-      throw ProviderError.mountFailed(this.destination.id, Number.isFinite(code) ? code : -1);
+      throw ProviderError.mountFailed(this.destination.id, Number.isFinite(code) ? code : -1, user);
     }
     this.mountedByUs = mountPoint;
     return path.join(mountPoint, a.sub);

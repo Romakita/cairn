@@ -74,6 +74,12 @@ export type ProviderErrorReason =
   | "imageBusy"
   | "notCreated";
 
+/**
+ * Codes de `NetFSMountURLSync` qui veulent dire « identifiants refusés » : EAUTH, EACCES, mot de passe à changer,
+ * compte restreint.
+ */
+export const SMB_AUTHENTICATION_STATUSES: ReadonlySet<number> = new Set([80, 13, -5045, -5046, -5999]);
+
 /** Erreur d'un fournisseur de destination (montage, image, joignabilité). */
 export class ProviderError extends Error {
   private constructor(
@@ -81,12 +87,14 @@ export class ProviderError extends Error {
     /** Destination, chemin de l'image ou message de hdiutil selon le cas. */
     readonly subject: string,
     readonly code?: number,
+    /** Compte SMB utilisé pour le montage (`mountFailed`). */
+    readonly account?: string,
   ) {
-    super(ProviderError.describe(reason, subject, code));
+    super(ProviderError.describe(reason, subject, code, account));
     this.name = "ProviderError";
   }
 
-  private static describe(reason: ProviderErrorReason, subject: string, code?: number): string {
+  private static describe(reason: ProviderErrorReason, subject: string, code?: number, account?: string): string {
     switch (reason) {
       case "unreachable":
         return t("destination.error.unreachable", subject);
@@ -97,6 +105,10 @@ export class ProviderError extends Error {
       case "notCreated":
         return t("destination.error.not_created", subject);
       case "mountFailed":
+        // Identifiants refusés : le dire, avec le compte, plutôt qu'un code NetFS que personne ne sait lire.
+        if (code !== undefined && account !== undefined && SMB_AUTHENTICATION_STATUSES.has(code)) {
+          return t("backup.error.nas_authentication", subject, account);
+        }
         return t("destination.error.mount", subject, code ?? 0);
       case "image":
         return t("destination.error.image", subject);
@@ -114,8 +126,8 @@ export class ProviderError extends Error {
   static missingImagePassword(imagePath: string): ProviderError {
     return new ProviderError("missingImagePassword", imagePath);
   }
-  static mountFailed(destination: string, code: number): ProviderError {
-    return new ProviderError("mountFailed", destination, code);
+  static mountFailed(destination: string, code: number, account?: string): ProviderError {
+    return new ProviderError("mountFailed", destination, code, account);
   }
   static image(message: string): ProviderError {
     return new ProviderError("image", message);

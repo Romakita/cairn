@@ -1,5 +1,6 @@
 {
   "en": {
+    "backup.error.nas_authentication": "The NAS rejected the account “{2}” for “{1}”: check the user name of the destination and its password in the Keychain",
     "backup.notify.permission_body": {
       "one": "macOS denied access to {1} item (Documents, Downloads…). Give Cairn Full Disk Access in System Settings.",
       "other": "macOS denied access to {1} items (Documents, Downloads…). Give Cairn Full Disk Access in System Settings."
@@ -99,6 +100,7 @@
     "cli.backup.permission_denied": "{1}: {2} item(s) not backed up: macOS denied access (Full Disk Access needed)"
   },
   "fr": {
+    "backup.error.nas_authentication": "Le NAS a refusé le compte « {2} » pour « {1} » : vérifiez le nom d'utilisateur de la destination et son mot de passe dans le Trousseau",
     "backup.notify.permission_body": {
       "one": "macOS a refusé l'accès à {1} élément (Documents, Téléchargements…). Donnez à Cairn l'Accès complet au disque dans Réglages Système.",
       "other": "macOS a refusé l'accès à {1} éléments (Documents, Téléchargements…). Donnez à Cairn l'Accès complet au disque dans Réglages Système."
