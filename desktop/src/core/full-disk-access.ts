@@ -82,7 +82,8 @@ export function selectionPaths(
   profiles = BUNDLED_PROFILES,
 ): string[] {
   const out = config.folders.filter((f) => f.backup).map((f) => expandHome(f.path, home));
-  for (const item of config.home.include) out.push(path.join(home, item));
+  // Comme `homeItems` (`regenerable.ts`) : `~/Documents` et `Documents` désignent le même élément.
+  for (const item of config.home.include) out.push(path.join(home, item.startsWith("~/") ? item.slice(2) : item));
   for (const tool of config.ai) {
     const profile = profiles.find((p) => p.id === tool.id);
     if (!profile) continue;

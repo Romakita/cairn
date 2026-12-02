@@ -242,6 +242,9 @@ describe("Accès complet au disque demandé seulement s'il sert", () => {
       expect(fullDiskAccessNeeded(selectionPaths(config({ folders: [folder] }), home), [], home)).toBe(true);
     }
     expect(fullDiskAccessNeeded(selectionPaths(config({ home: ["Library/Mail"] }), home), [], home)).toBe(true);
+    // `~/Documents` dans le home, comme la sauvegarde le lit (`homeItems`).
+    expect(selectionPaths(config({ home: ["~/Documents"] }), home)).toEqual(["/Users/demo/Documents"]);
+    expect(fullDiskAccessNeeded(selectionPaths(config({ home: ["~/Documents"] }), home), [], home)).toBe(true);
     // Voisin au nom proche : pas dedans.
     expect(fullDiskAccessNeeded(["/Users/demo/Documents-old"], [], home)).toBe(false);
   });
