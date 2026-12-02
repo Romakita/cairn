@@ -35,6 +35,11 @@ export interface DestinationRunState {
   fileCounts?: Record<string, number>;
   /** Journaux des versions encore présentes sur la destination (épargnés par la purge des journaux). */
   keptLogs?: string[];
+  /**
+   * Éléments que macOS a refusé de lire pendant la dernière sauvegarde réussie (Accès complet au disque) : l'accès
+   * reste signalé tant qu'il sert. Absent du fichier quand il vaut 0 (`runs.json` identique à la 0.8.0).
+   */
+  lastPermissionDenied?: number;
 }
 
 export interface RunState {
@@ -99,6 +104,8 @@ function decodeDestination(raw: unknown): DestinationRunState {
   ds.damagedVersions = strings(o.damagedVersions) ?? [];
   if (typeof o.lastBytesTransferred === "number") ds.lastBytesTransferred = o.lastBytesTransferred;
   if (typeof o.lastDuration === "number") ds.lastDuration = o.lastDuration;
+  if (typeof o.lastPermissionDenied === "number" && o.lastPermissionDenied > 0)
+    ds.lastPermissionDenied = o.lastPermissionDenied;
   if (o.fileCounts && typeof o.fileCounts === "object" && !Array.isArray(o.fileCounts)) {
     const counts: Record<string, number> = {};
     for (const [k, v] of Object.entries(o.fileCounts)) if (typeof v === "number") counts[k] = v;
@@ -141,6 +148,7 @@ function encodeDestination(ds: DestinationRunState): JSONValue {
     lastImageCheck: d(ds.lastImageCheck),
     lastImageCheckOK: ds.lastImageCheckOK,
     lastOverdueNotice: d(ds.lastOverdueNotice),
+    lastPermissionDenied: ds.lastPermissionDenied ? ds.lastPermissionDenied : undefined,
     lastSuccess: d(ds.lastSuccess),
     lastVerification: d(ds.lastVerification),
     waitingSince: d(ds.waitingSince),

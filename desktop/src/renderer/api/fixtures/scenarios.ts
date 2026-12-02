@@ -31,6 +31,7 @@ export const SCENARIO_IDS = [
   "messages",
   "backup-simulated",
   "no-full-disk-access",
+  "full-disk-access-unneeded",
 ] as const;
 export type ScenarioId = (typeof SCENARIO_IDS)[number];
 
@@ -462,6 +463,12 @@ function withMessages(): AppSnapshot {
  * Sans l'Accès complet au disque : bandeau sur l'accueil et l'écran Sauvegardes, problème de l'accueil, et dernière
  * sauvegarde vers le NAS réussie avec 21 éléments que macOS n'a pas laissé lire.
  */
+/** Accès refusé, mais la sélection ne touche aucun emplacement protégé : ni bandeau ni problème. */
+function fullDiskAccessUnneeded(): AppSnapshot {
+  const s = normalSnapshot();
+  return { ...s, access: { fullDisk: "denied", fullDiskNeeded: false } };
+}
+
 function noFullDiskAccess(): AppSnapshot {
   const s = normalSnapshot();
   const home = "/Users/demo";
@@ -481,7 +488,7 @@ function noFullDiskAccess(): AppSnapshot {
   const issue = { kind: "fullDiskAccess" as const, subject: "" };
   return {
     ...s,
-    access: { fullDisk: "denied" },
+    access: { fullDisk: "denied", fullDiskNeeded: true },
     backup: {
       ...s.backup,
       startedAt: daysAgo(0, 1).getTime(),
@@ -572,6 +579,11 @@ export const SCENARIOS: Readonly<Record<ScenarioId, Scenario>> = {
     },
     backupRunning: true,
     backupDryRun: true,
+  },
+  "full-disk-access-unneeded": {
+    id: "full-disk-access-unneeded",
+    description: "Full Disk Access denied, but nothing selected needs it: no banner",
+    build: fullDiskAccessUnneeded,
   },
   "no-full-disk-access": {
     id: "no-full-disk-access",

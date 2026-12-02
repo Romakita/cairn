@@ -11,7 +11,13 @@ import { pruneLogs } from "../core/config-logs.ts";
 import { setSmbPassword } from "../core/config-secrets.ts";
 import { ConfigStore } from "../core/config-store.ts";
 import { stat } from "../core/fs-promises.ts";
-import { FULL_DISK_ACCESS_SETTINGS_URL, type FullDiskAccess, fullDiskAccess } from "../core/full-disk-access.ts";
+import {
+  FULL_DISK_ACCESS_SETTINGS_URL,
+  type FullDiskAccess,
+  fullDiskAccess,
+  fullDiskAccessNeeded,
+  selectionPaths,
+} from "../core/full-disk-access.ts";
 import { hubInputs, loadHubRecord, makeHubState, saveHubRecord, summarizeGit } from "../core/hub-state.ts";
 import { configureLanguage, currentLanguage, t } from "../core/l10n.ts";
 import { OperationLock } from "../core/lock.ts";
@@ -393,6 +399,13 @@ export class CairnApp implements Host {
 
   // MARK: Instantané
 
+  /** L'Accès complet au disque sert : sélection qui touche un emplacement protégé, ou refus vus par une sauvegarde. */
+  private fullDiskNeeded(): boolean {
+    const config = this.config();
+    const denied = config.destinations.map((d) => this.backup.state(d.id).lastPermissionDenied ?? 0);
+    return fullDiskAccessNeeded(selectionPaths(config, os.homedir()), denied, os.homedir());
+  }
+
   private hubState() {
     const config = this.config();
     const view = this.configs.view();
@@ -416,6 +429,7 @@ export class CairnApp implements Host {
         versions: this.backup.versionCounts(),
         isBackingUp: this.backup.running,
         fullDiskAccess: this.fullDisk,
+        fullDiskAccessNeeded: this.fullDiskNeeded(),
         now: new Date(),
       }),
     );
@@ -463,7 +477,7 @@ export class CairnApp implements Host {
       lock: this.lock,
       restore: this.restoreView(),
       background: this.backgroundView(),
-      access: { fullDisk: this.fullDisk },
+      access: { fullDisk: this.fullDisk, fullDiskNeeded: this.fullDiskNeeded() },
       notificationsSupported: this.notifier.supported,
       messages: this.messages,
     };

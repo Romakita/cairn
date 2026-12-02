@@ -10,10 +10,15 @@ import { Banner } from "../../ui/Banner.tsx";
 import { Button } from "../../ui/Button.tsx";
 import styles from "./FullDiskAccessBanner.module.css";
 
-/** Rien tant que l'accès n'est pas refusé (accordé ou inconnu). */
+/** Le bandeau sert : accès refusé alors que la sélection en a besoin (spec `backup`). */
+export function showsFullDiskAccessBanner(snapshot: AppSnapshot): boolean {
+  return snapshot.access.fullDisk === "denied" && snapshot.access.fullDiskNeeded;
+}
+
+/** Rien tant que l'accès n'est pas refusé (accordé ou inconnu), ni quand il ne sert pas. */
 export function FullDiskAccessBanner({ snapshot }: { snapshot: AppSnapshot }) {
   const api = useApi();
-  if (snapshot.access.fullDisk !== "denied") return null;
+  if (!showsFullDiskAccessBanner(snapshot)) return null;
   return (
     <Banner
       tone="warning"

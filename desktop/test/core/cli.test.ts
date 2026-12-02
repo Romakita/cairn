@@ -517,11 +517,17 @@ describe("cli backup, verify, restore", () => {
         const a = denied();
         samples.push(a.s);
         const context: CliContext = { ...a.s.context, fullDiskAccess: async () => "denied" };
-        const text = await run(["backup", "--only", "folders", "--config", a.s.cfg, "--lang", "en-US"], context);
+        const args = ["backup", "--only", "folders", "--config", a.s.cfg, "--lang", "en-US"];
+        const text = await run(args, context);
         expect(text.code).toBe(Exit.ok); // un succès avec avertissement
-        expect(text.err.split("\n")[0]).toStartWith("Warning: no Full Disk Access. Documents, Downloads");
+        // Dossier suivi hors des emplacements protégés : pas d'avertissement préalable, l'accès ne semblait pas servir.
+        expect(text.err).not.toContain("Warning: no Full Disk Access");
         expect(text.err).toContain("local: 1 item(s) not backed up: macOS denied access (Full Disk Access needed)");
         expect(text.err).toContain(`  ✗ ${a.locked}`);
+        // Des refus ont été vus : la sauvegarde suivante avertit d'abord (une seconde plus tard : autre version).
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        const again = await run(args, context);
+        expect(again.err.split("\n")[0]).toStartWith("Warning: no Full Disk Access. Documents, Downloads");
 
         const b = denied();
         samples.push(b.s);

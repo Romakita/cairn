@@ -91,4 +91,10 @@ test("sans l'Accès complet au disque : bandeau, problème de l'accueil, « Ouvr
   const normal = await open();
   await expect(normal.getByTestId("full-disk-access")).toHaveCount(0);
   await normal.close();
+
+  // Accès refusé, mais rien de la sélection ne le demande : ni bandeau ni problème.
+  const unneeded = await open("full-disk-access-unneeded", "&frozen=1");
+  await expect(unneeded.getByTestId("full-disk-access")).toHaveCount(0);
+  await expect(unneeded.getByRole("heading", { name: "Everything is in order" })).toBeVisible();
+  await unneeded.close();
 });

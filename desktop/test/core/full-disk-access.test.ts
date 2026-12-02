@@ -5,15 +5,18 @@ import { chmodSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { BackupEngine } from "../../src/core/backup/engine.ts";
 import { type BackupNotification, BackupService } from "../../src/core/backup/run.ts";
+import { decodeRunState, emptyDestinationState, encodeRunState } from "../../src/core/backup/run-state.ts";
 import { backupPart } from "../../src/core/backup/types.ts";
 import { listVersions, versionsDir } from "../../src/core/backup/versions.ts";
-import { RECOMMENDED_RETENTION } from "../../src/core/config.ts";
+import { defaultConfig, RECOMMENDED_RETENTION } from "../../src/core/config.ts";
 import {
   DeniedCounter,
   fullDiskAccess,
+  fullDiskAccessNeeded,
   MAX_DENIED_EXAMPLES,
   PROTECTED_PROBES,
   permissionDenied,
+  selectionPaths,
 } from "../../src/core/full-disk-access.ts";
 import { hubInputs, hubIssues } from "../../src/core/hub-state.ts";
 import { configureLanguage } from "../../src/core/l10n.ts";
@@ -210,4 +213,59 @@ describe("accès complet au disque", () => {
     },
     60_000,
   );
+});
+
+describe("Accès complet au disque demandé seulement s'il sert", () => {
+  const home = "/Users/demo";
+  const config = (o: { folders?: string[]; home?: string[]; ai?: string[] } = {}) => ({
+    ...defaultConfig(),
+    folders: (o.folders ?? []).map((p) => ({ path: p, backup: true, exclude: [] })),
+    home: { include: o.home ?? [], exclude: [] },
+    ai: (o.ai ?? []).map((id) => ({ id, categories: ["conversations"] })),
+  });
+
+  test("sélection sans emplacement protégé : l'accès ne sert pas", () => {
+    const c = config({
+      folders: ["/Volumes/workspaces"],
+      home: [".ssh", ".zshrc", ".config/gh"],
+      ai: ["claude-code", "claude-desktop", "codex"],
+    });
+    const paths = selectionPaths(c, home);
+    expect(paths).toContain("/Volumes/workspaces");
+    expect(paths).toContain("/Users/demo/.ssh");
+    expect(fullDiskAccessNeeded(paths, [], home)).toBe(false);
+    expect(fullDiskAccessNeeded(paths, [0, 0], home)).toBe(false);
+  });
+
+  test("dossier protégé, dedans, ou qui le contient : l'accès sert", () => {
+    for (const folder of ["~/Documents", "~/Documents/Factures", "~", "/Users/demo/Library", "/"]) {
+      expect(fullDiskAccessNeeded(selectionPaths(config({ folders: [folder] }), home), [], home)).toBe(true);
+    }
+    expect(fullDiskAccessNeeded(selectionPaths(config({ home: ["Library/Mail"] }), home), [], home)).toBe(true);
+    // Voisin au nom proche : pas dedans.
+    expect(fullDiskAccessNeeded(["/Users/demo/Documents-old"], [], home)).toBe(false);
+  });
+
+  test("dossier non sauvegardé ou outil IA sans catégorie : pas dans la sélection", () => {
+    const c = {
+      ...config(),
+      folders: [{ path: "~/Downloads", backup: false, exclude: [] }],
+      ai: [{ id: "codex", categories: [] }],
+    };
+    expect(selectionPaths(c, home)).toEqual([]);
+  });
+
+  test("refus vus par une sauvegarde : l'accès sert, même sans emplacement connu", () => {
+    expect(fullDiskAccessNeeded(["/Volumes/workspaces"], [0, 3], home)).toBe(true);
+  });
+
+  test("lastPermissionDenied gardé dans runs.json, absent quand il vaut 0", () => {
+    const ds = { ...emptyDestinationState(), lastPermissionDenied: 3 };
+    const text = encodeRunState({ destinations: { main: ds, nas: emptyDestinationState() } });
+    expect(text).toContain('"lastPermissionDenied" : 3');
+    expect(text.match(/lastPermissionDenied/g)).toHaveLength(1);
+    const back = decodeRunState(text);
+    expect(back.destinations.main!.lastPermissionDenied).toBe(3);
+    expect(back.destinations.nas!.lastPermissionDenied).toBeUndefined();
+  });
 });

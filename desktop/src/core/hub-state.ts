@@ -152,6 +152,8 @@ export interface HubInputs {
   isBackingUp: boolean;
   /** Accès complet au disque : refusé, les dossiers protégés (Documents, Téléchargements…) sont sautés. */
   fullDiskAccess: FullDiskAccess;
+  /** L'accès sert (`fullDiskAccessNeeded`) : sans lui, rien de la sélection ne serait sauté. Par défaut, oui. */
+  fullDiskAccessNeeded: boolean;
   now: Date;
   calendar: Calendar;
 }
@@ -171,6 +173,7 @@ export function hubInputs(values: Partial<HubInputs> = {}): HubInputs {
     versions: {},
     isBackingUp: false,
     fullDiskAccess: "unknown",
+    fullDiskAccessNeeded: true,
     now: new Date(),
     calendar: localCalendar,
     ...values,
@@ -206,8 +209,9 @@ export function hubIssues(i: HubInputs): HubIssue[] {
       else out.push({ kind: "destinationOverdue", subject: d.label, ref: d.id });
     }
   }
-  // Sauvegarde configurée sans l'Accès complet au disque : des dossiers protégés seraient sautés.
-  if (i.fullDiskAccess === "denied" && i.destinations.length > 0) out.push({ kind: "fullDiskAccess", subject: "" });
+  // Sauvegarde configurée sans l'Accès complet au disque, alors qu'il sert : des éléments protégés seraient sautés.
+  if (i.fullDiskAccess === "denied" && i.fullDiskAccessNeeded && i.destinations.length > 0)
+    out.push({ kind: "fullDiskAccess", subject: "" });
   for (const a of i.volumeAlerts) {
     if (a.level === AlertLevel.ok) continue;
     out.push({

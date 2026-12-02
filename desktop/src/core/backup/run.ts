@@ -740,6 +740,8 @@ export class BackupService {
         ds.lastBytesTransferred = outcome.bytesTransferred;
         ds.lastDuration = outcome.duration;
         ds.fileCounts = { ...(ds.fileCounts ?? {}), ...outcome.filesByPart };
+        if (denied.count > 0) ds.lastPermissionDenied = denied.count;
+        else delete ds.lastPermissionDenied;
         log.write(
           `${d.id}: version ${outcome.version ?? "-"} ${outcome.bytesTransferred} bytes, deleted ${swiftArray(outcome.deletedVersions)}`,
         );
