@@ -205,6 +205,24 @@ export const RESUME_DIR = ".cairn-resume";
 const MAX_RESUME_COPIES = 10;
 
 /**
+ * Déplace dans `to` ce que `from` est seul à contenir, dossier par dossier (renommages sur le même volume). Ce que `to`
+ * a déjà est gardé : c'est la copie la plus récente.
+ */
+async function moveMissing(from: string, to: string): Promise<void> {
+  for (const name of await readdir(from).catch(() => [] as string[])) {
+    const src = path.join(from, name);
+    const dst = path.join(to, name);
+    const existing = await lstat(dst).catch(() => null);
+    if (!existing) {
+      await mkdir(to, { recursive: true });
+      await rename(src, dst);
+    } else if (existing.isDirectory() && (await lstat(src).catch(() => null))?.isDirectory()) {
+      await moveMissing(src, dst);
+    }
+  }
+}
+
+/**
  * Reprise d'une partie : sa copie interrompue est mise de côté (`.cairn-resume/<partie>/<n>`) et rsync repart d'un
  * dossier vide en la liant d'abord. Recopier par-dessus était dangereux avec openrsync : un fichier modifié depuis la
  * tentative précédente était réécrit en place, et un fichier lié à la version précédente (lien physique) la vidait ;
@@ -226,8 +244,13 @@ export async function setAsideForResume(work: string, target: string): Promise<s
     await rename(dest, path.join(aside, String(next)));
     copies.push(next);
   }
-  for (const n of copies.slice(0, -MAX_RESUME_COPIES))
+  // Copies en trop : ce qu'une copie ancienne est seule à avoir (fichier devenu illisible à la source) passe d'abord
+  // dans la copie suivante ; sinon il serait perdu avant même la restauration.
+  const excess = copies.slice(0, -MAX_RESUME_COPIES);
+  for (const [i, n] of excess.entries()) {
+    await moveMissing(path.join(aside, String(n)), path.join(aside, String(copies[i + 1])));
     await rm(path.join(aside, String(n)), { recursive: true, force: true });
+  }
   return copies
     .slice(-MAX_RESUME_COPIES)
     .reverse()
