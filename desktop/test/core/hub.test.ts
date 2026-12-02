@@ -301,3 +301,13 @@ describe("hub", () => {
     expect(await readFile(path.join(state, "hub.json"), "utf8")).toBe('{"lastCheck":"2026-11-08T10:00:00Z"}');
   });
 });
+
+describe("hub : Accès complet au disque", () => {
+  test("problème seulement si l'accès est refusé et qu'il sert", () => {
+    const base = { destinations: [dest("nas", { success: ago(1) })], now, calendar: utcCalendar };
+    const kinds = (o: Partial<HubInputs>) => hubIssues(hubInputs({ ...base, ...o })).map((x) => x.kind);
+    expect(kinds({ fullDiskAccess: "denied", fullDiskAccessNeeded: true })).toContain("fullDiskAccess");
+    expect(kinds({ fullDiskAccess: "denied", fullDiskAccessNeeded: false })).not.toContain("fullDiskAccess");
+    expect(kinds({ fullDiskAccess: "granted", fullDiskAccessNeeded: true })).not.toContain("fullDiskAccess");
+  });
+});

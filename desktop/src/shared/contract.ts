@@ -395,6 +395,11 @@ export interface AccessView {
    * sautés par la sauvegarde.
    */
   fullDisk: FullDiskAccess;
+  /**
+   * L'accès sert (`fullDiskAccessNeeded`) : la sélection touche un emplacement protégé, ou une sauvegarde a vu macOS
+   * refuser des éléments. Le bandeau ne s'affiche que si l'accès est refusé et qu'il sert.
+   */
+  fullDiskNeeded: boolean;
 }
 
 export interface AppSnapshot {

@@ -9,9 +9,15 @@ import { BUNDLED_PROFILES } from "../../core/ai/profiles.ts";
 import { defaultBackupDependencies } from "../../core/backup/defaults.ts";
 import type { DestinationProgress } from "../../core/backup/progress.ts";
 import { type BackupRequest, type BackupResult, BackupService } from "../../core/backup/run.ts";
+import { destinationState, loadRunState } from "../../core/backup/run-state.ts";
 import type { PartKind } from "../../core/backup/types.ts";
 import { Fmt } from "../../core/format.ts";
-import { type FullDiskAccess, fullDiskAccess } from "../../core/full-disk-access.ts";
+import {
+  type FullDiskAccess,
+  fullDiskAccess,
+  fullDiskAccessNeeded,
+  selectionPaths,
+} from "../../core/full-disk-access.ts";
 import type { JSONValue } from "../../core/json.ts";
 import { t } from "../../core/l10n.ts";
 import { OperationLockError } from "../../core/lock.ts";
@@ -201,11 +207,15 @@ export async function backup({ args, store, io, context }: CommandEnv): Promise<
   }
   // `--tool` : seulement ces outils IA (la configuration de cette exécution ne garde qu'eux).
   const runConfig = aiTools ? { ...config, ai: config.ai.filter((a) => aiTools.includes(a.id)) } : config;
-  // Sondé avant de commencer : sans l'Accès complet au disque, les dossiers protégés seraient sautés.
-  const access: FullDiskAccess = await (
-    context.fullDiskAccess ?? (() => fullDiskAccess(context.backup?.home ?? os.homedir()))
-  )();
-  if (access === "denied" && !json) io.err(t("cli.backup.full_disk_denied"));
+  // Sondé avant de commencer : sans l'Accès complet au disque, les dossiers protégés seraient sautés. Signalé
+  // seulement s'il sert (sélection qui touche un emplacement protégé, ou refus vus par une sauvegarde précédente).
+  const home = context.backup?.home ?? os.homedir();
+  const access: FullDiskAccess = await (context.fullDiskAccess ?? (() => fullDiskAccess(home)))();
+  if (access === "denied" && !json) {
+    const state = await loadRunState(store.paths);
+    const denied = config.destinations.map((d) => destinationState(state, d.id).lastPermissionDenied ?? 0);
+    if (fullDiskAccessNeeded(selectionPaths(runConfig, home), denied, home)) io.err(t("cli.backup.full_disk_denied"));
+  }
   const service = new BackupService(store.paths, runConfig, defaultBackupDependencies(context.backup));
   const progress = progressPrinter(io);
   service.on((e) => {

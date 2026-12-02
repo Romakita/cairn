@@ -6,6 +6,8 @@
 // aucun des dossiers n'existe → inconnu (on ne peut rien conclure).
 import os from "node:os";
 import path from "node:path";
+import { BUNDLED_PROFILES, rootPath } from "./ai/profiles.ts";
+import type { CairnConfig } from "./config.ts";
 import { readdir } from "./fs-promises.ts";
 
 export type FullDiskAccess = "granted" | "denied" | "unknown";
@@ -34,6 +36,90 @@ export async function fullDiskAccess(
     }
   }
   return "unknown";
+}
+
+// MARK: Accès nécessaire ou non (spec `backup`, « Accès complet au disque demandé seulement s'il sert »)
+
+/**
+ * Emplacements que macOS protège, relatifs au home : sans l'Accès complet au disque, ils ne sont pas lus. La liste
+ * n'a pas à être complète : un emplacement oublié fait refuser des éléments à la sauvegarde, ce qui rend l'accès
+ * nécessaire (`fullDiskAccessNeeded`).
+ */
+export const PROTECTED_LOCATIONS: readonly string[] = [
+  "Desktop",
+  "Documents",
+  "Downloads",
+  "Library/Application Support/AddressBook",
+  "Library/Application Support/CallHistoryDB",
+  "Library/Application Support/com.apple.TCC",
+  "Library/Calendars",
+  "Library/Containers",
+  "Library/Cookies",
+  "Library/Group Containers",
+  "Library/HomeKit",
+  "Library/Mail",
+  "Library/Messages",
+  "Library/Metadata/CoreSpotlight",
+  "Library/Mobile Documents",
+  "Library/Reminders",
+  "Library/Safari",
+  "Library/Suggestions",
+  "Pictures/Photos Library.photoslibrary",
+];
+
+function expandHome(p: string, home: string): string {
+  if (p === "~") return home;
+  return p.startsWith("~/") ? path.join(home, p.slice(2)) : p;
+}
+
+/**
+ * Chemins lus par une sauvegarde de cette configuration : dossiers suivis sauvegardés, éléments du home, chemins des
+ * catégories sauvegardées de chaque outil IA. L'inventaire des outils est généré : rien à lire.
+ */
+export function selectionPaths(
+  config: CairnConfig,
+  home: string = os.homedir(),
+  profiles = BUNDLED_PROFILES,
+): string[] {
+  const out = config.folders.filter((f) => f.backup).map((f) => expandHome(f.path, home));
+  for (const item of config.home.include) out.push(path.join(home, item));
+  for (const tool of config.ai) {
+    const profile = profiles.find((p) => p.id === tool.id);
+    if (!profile) continue;
+    // Chemins de chaque catégorie sauvegardée (la racine de Claude Code est le home entier) ; un motif s'arrête au
+    // dossier qui le précède.
+    const root = rootPath(profile, home);
+    for (const category of tool.categories) {
+      for (const entry of profile.categories[category] ?? []) {
+        const fixed = entry.split("/").filter((part) => part !== "");
+        const glob = fixed.findIndex((part) => /[*?[]/.test(part));
+        out.push(path.join(root, ...(glob < 0 ? fixed : fixed.slice(0, glob))));
+      }
+    }
+  }
+  return out;
+}
+
+/** `a` est `b` ou se trouve dedans. */
+function within(a: string, b: string): boolean {
+  return a === b || a.startsWith(`${b}/`);
+}
+
+/**
+ * L'Accès complet au disque sert-il ? Oui si un chemin de la sélection est un emplacement protégé, s'y trouve ou le
+ * contient (le home entier contient `~/Documents`), ou si une sauvegarde a déjà vu macOS refuser des éléments.
+ */
+export function fullDiskAccessNeeded(
+  paths: readonly string[],
+  deniedCounts: readonly number[] = [],
+  home: string = os.homedir(),
+): boolean {
+  if (deniedCounts.some((n) => n > 0)) return true;
+  const protectedPaths = PROTECTED_LOCATIONS.map((rel) => path.join(home, rel));
+  return paths.some((raw) => {
+    const p = path.resolve(raw).replace(/\/+$/, "");
+    return protectedPaths.some((q) => within(p, q) || within(q, p));
+  });
 }
 
 /** Adresse du réglage « Accès complet au disque » dans Réglages Système (ouverte par le main seulement). */
