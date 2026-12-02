@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { SMB_PORT, smbReachable } from "../backup/providers.ts";
 import { type BackupSecrets, keychainSecrets } from "../backup/secrets.ts";
+import { SMB_AUTHENTICATION_STATUSES } from "../backup/types.ts";
 import type { Dirent } from "../fs.ts";
 import { lstat, mkdir, readdir, readFile, realpath, rm, stat, statfs, writeFile } from "../fs-promises.ts";
 import { machineName } from "../machine.ts";
@@ -413,14 +414,8 @@ export async function listShares(
 
 /** Cause lisible d'un code renvoyé par `NetFSMountURLSync`. */
 export function failureForMountStatus(status: number, share: string): ProbeFailure {
+  if (SMB_AUTHENTICATION_STATUSES.has(status)) return { kind: "authenticationFailed" };
   switch (status) {
-    // EAUTH, EACCES, mot de passe à changer, compte restreint.
-    case 80:
-    case 13:
-    case -5045:
-    case -5046:
-    case -5999:
-      return { kind: "authenticationFailed" };
     // ENOENT, aucun partage disponible (NetFS / NetAuth).
     case 2:
     case -5998:
