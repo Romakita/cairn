@@ -152,7 +152,7 @@ function backupFailed(): AppSnapshot {
   const config = s.config.config;
   const nas = config.destinations[0]!;
   const disk = config.destinations[1]!;
-  const error = "rsync failed (code 23): some files could not be transferred";
+  const error = "Copy of folders/workspaces failed (rsync code 11)\nrsync: write failed: No space left on device";
   return {
     ...s,
     destinations: [
@@ -163,6 +163,12 @@ function backupFailed(): AppSnapshot {
           lastAttempt: daysAgo(0, 1),
           lastFailure: daysAgo(0, 1),
           lastError: error,
+          parts: {
+            home: { lastSuccess: daysAgo(0, 1) },
+            tools: { lastSuccess: daysAgo(0, 1) },
+            "ai/claude-code/conversations": { lastSuccess: daysAgo(0, 1) },
+            "folders/workspaces": { lastSuccess: daysAgo(3, 21), lastFailure: daysAgo(0, 1), lastError: error },
+          },
         }),
       }),
       destinationView(disk, {

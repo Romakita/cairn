@@ -33,7 +33,7 @@ import {
   type StepText,
 } from "./progress.ts";
 import { RunLog } from "./run-log.ts";
-import { type DestinationRunState, destinationState, loadRunState, updateRunState } from "./run-state.ts";
+import { type DestinationRunState, destinationState, loadRunState, recordParts, updateRunState } from "./run-state.ts";
 import { keychainSecrets } from "./secrets.ts";
 import { DestinationSession, type SessionDependencies } from "./session.ts";
 import {
@@ -356,7 +356,8 @@ export class BackupService {
       );
     }
     if (cancelled()) throw BackupError.cancelled();
-    return parts;
+    // Parties légères d'abord (home, outils, IA) : à l'abri en quelques minutes, avant les gros dossiers suivis.
+    return [...parts.filter((p) => p.kind !== "folder"), ...parts.filter((p) => p.kind === "folder")];
   }
 
   // MARK: Exécution
@@ -720,6 +721,7 @@ export class BackupService {
       ]);
     }
     let succeeded = false;
+    let partsError: string | null = null;
     let recorded: Recorded;
     try {
       const outcome = await engine.finish(copied, tracker);
@@ -733,10 +735,25 @@ export class BackupService {
       }
       let damagedFiles: string[] = [];
       let imageCheck: ImageCheck | null = null;
+      // Sauvegarde par partie : des parties en échec laissent la destination en échec, mais la version partielle
+      // des autres est écrite.
+      const failed = new Set(outcome.failedParts.map((f) => f.target));
+      partsError = outcome.failedParts.length > 0 ? outcome.failedParts.map((f) => f.error).join("\n\n") : null;
       if (!dryRun) {
-        ds.lastSuccess = this.now();
+        recordParts(ds, {
+          succeeded: copied.parts.map((p) => p.target).filter((target) => !failed.has(target)),
+          failed: outcome.failedParts,
+          date: this.now(),
+        });
         delete ds.waitingSince;
-        delete ds.lastError;
+        if (partsError === null) {
+          ds.lastSuccess = this.now();
+          delete ds.lastError;
+        } else {
+          ds.lastError = partsError;
+          ds.lastFailure = this.now();
+          log.write(`${d.id}: error ${partsError}`);
+        }
         ds.lastBytesTransferred = outcome.bytesTransferred;
         ds.lastDuration = outcome.duration;
         ds.fileCounts = { ...(ds.fileCounts ?? {}), ...outcome.filesByPart };
@@ -781,13 +798,18 @@ export class BackupService {
           damagedFiles,
           imageCheck,
           permissionDenied: outcome.permissionDenied,
+          error: partsError,
           log: log.file,
         }),
       };
     } catch (error) {
       const message = describeError(error);
       ds.lastError = message;
-      if (!dryRun) ds.lastFailure = this.now();
+      if (!dryRun) {
+        ds.lastFailure = this.now();
+        if (copied.failedParts.length > 0)
+          recordParts(ds, { succeeded: [], failed: copied.failedParts, date: this.now() });
+      }
       log.write(`${d.id}: error ${message}`);
       const stopped = isCancelled(error) && this.destinationCancelled(d.id);
       recorded = {

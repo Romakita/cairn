@@ -40,6 +40,15 @@ export interface DestinationRunState {
    * reste signalé tant qu'il sert. Absent du fichier quand il vaut 0 (`runs.json` identique à la 0.8.0).
    */
   lastPermissionDenied?: number;
+  /** État de chaque partie (`home`, `folders/<nom>`…) : une partie peut réussir quand une autre échoue. */
+  parts?: Record<string, PartRunState>;
+}
+
+/** État d'une partie de la sauvegarde. */
+export interface PartRunState {
+  lastSuccess?: Date;
+  lastFailure?: Date;
+  lastError?: string;
 }
 
 export interface RunState {
@@ -71,7 +80,23 @@ export function cloneDestination(ds: DestinationRunState): DestinationRunState {
     damagedVersions: [...ds.damagedVersions],
     fileCounts: ds.fileCounts ? { ...ds.fileCounts } : undefined,
     keptLogs: ds.keptLogs ? [...ds.keptLogs] : undefined,
+    parts: ds.parts ? Object.fromEntries(Object.entries(ds.parts).map(([k, v]) => [k, { ...v }])) : undefined,
   };
+}
+
+/** Note la réussite ou l'échec de chaque partie d'une copie. */
+export function recordParts(
+  ds: DestinationRunState,
+  update: { succeeded: readonly string[]; failed: ReadonlyArray<{ target: string; error: string }>; date: Date },
+): void {
+  const parts = { ...(ds.parts ?? {}) };
+  for (const target of update.succeeded) {
+    const p = { ...parts[target], lastSuccess: update.date };
+    delete p.lastError;
+    parts[target] = p;
+  }
+  for (const f of update.failed) parts[f.target] = { ...parts[f.target], lastFailure: update.date, lastError: f.error };
+  ds.parts = parts;
 }
 
 /** Journaux à garder quelle que soit leur ancienneté. */
@@ -112,6 +137,21 @@ function decodeDestination(raw: unknown): DestinationRunState {
     ds.fileCounts = counts;
   }
   ds.keptLogs = strings(o.keptLogs);
+  if (o.parts && typeof o.parts === "object" && !Array.isArray(o.parts)) {
+    const parts: Record<string, PartRunState> = {};
+    for (const [k, v] of Object.entries(o.parts)) {
+      if (!v || typeof v !== "object") continue;
+      const r = v as Record<string, unknown>;
+      const p: PartRunState = {};
+      const success = date(r.lastSuccess);
+      const failure = date(r.lastFailure);
+      if (success) p.lastSuccess = success;
+      if (failure) p.lastFailure = failure;
+      if (typeof r.lastError === "string") p.lastError = r.lastError;
+      parts[k] = p;
+    }
+    ds.parts = parts;
+  }
   for (const key of Object.keys(ds) as Array<keyof DestinationRunState>) {
     if (ds[key] === undefined) delete ds[key];
   }
@@ -151,6 +191,14 @@ function encodeDestination(ds: DestinationRunState): JSONValue {
     lastPermissionDenied: ds.lastPermissionDenied ? ds.lastPermissionDenied : undefined,
     lastSuccess: d(ds.lastSuccess),
     lastVerification: d(ds.lastVerification),
+    parts: ds.parts
+      ? Object.fromEntries(
+          Object.entries(ds.parts).map(([k, p]) => [
+            k,
+            { lastError: p.lastError, lastFailure: d(p.lastFailure), lastSuccess: d(p.lastSuccess) },
+          ]),
+        )
+      : undefined,
     waitingSince: d(ds.waitingSince),
   };
 }

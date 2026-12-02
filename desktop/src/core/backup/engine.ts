@@ -113,6 +113,14 @@ export interface CopyResult {
   warnings: string[];
   /** Éléments que macOS n'a pas laissé lire (toutes les parties). */
   permissionDenied: PermissionDenied;
+  /** Parties dont la copie a échoué : les autres ont continué (sauvegarde par partie). */
+  failedParts: FailedPart[];
+}
+
+/** Partie dont la copie a échoué, avec le message de l'erreur. */
+export interface FailedPart {
+  target: string;
+  error: string;
 }
 
 export interface BackupOutcome {
@@ -130,6 +138,8 @@ export interface BackupOutcome {
   deletedVersions: string[];
   /** Durée en secondes. */
   duration: number;
+  /** Parties en échec : la version (partielle) ne contient que les autres. */
+  failedParts: FailedPart[];
 }
 
 export function totalBytes(o: Pick<BackupOutcome, "bytesByPart">): number {
@@ -222,6 +232,39 @@ export async function setAsideForResume(work: string, target: string): Promise<s
     .slice(-MAX_RESUME_COPIES)
     .reverse()
     .map((n) => path.join(aside, String(n)));
+}
+
+/**
+ * Parties en échec d'une copie : leur copie interrompue (et les copies déjà mises de côté) passent dans une nouvelle
+ * version incomplète (`.cairn-resume/<partie>/<n>`), que la sauvegarde suivante reprend comme toute version
+ * interrompue. Renommages sur le même volume : rien n'est recopié. Le nom prend une seconde de plus que la version
+ * partielle finalisée avec les autres parties.
+ */
+export async function keepFailedForResume(
+  c: Pick<CopyResult, "work" | "versionsDir" | "now">,
+  targets: readonly string[],
+): Promise<string> {
+  const next = path.join(c.versionsDir, INCOMPLETE_PREFIX + versionName(new Date(c.now.getTime() + 1000)));
+  for (const target of targets) {
+    await setAsideForResume(c.work, target);
+    const from = path.join(c.work, RESUME_DIR, target);
+    if (!(await lstat(from).catch(() => null))) continue;
+    const to = path.join(next, RESUME_DIR, target);
+    await mkdir(path.dirname(to), { recursive: true });
+    await rename(from, to);
+  }
+  await rm(path.join(c.work, RESUME_DIR), { recursive: true, force: true });
+  // Dossiers intermédiaires vidés (`folders/` sans dossier réussi) : ils n'ont rien à faire dans la version.
+  for (const target of targets) {
+    let rel = path.posix.dirname(target);
+    while (rel !== "." && rel !== "/") {
+      const full = path.join(c.work, rel);
+      if ((await readdir(full).catch(() => null))?.length !== 0) break;
+      await rm(full, { recursive: true, force: true });
+      rel = path.posix.dirname(rel);
+    }
+  }
+  return next;
 }
 
 export class BackupEngine {
@@ -340,6 +383,7 @@ export class BackupEngine {
     let bytes = 0;
     const warnings = [...(params.warnings ?? [])];
     const denied = new DeniedCounter();
+    const failedParts: FailedPart[] = [];
     try {
       for (const [index, part] of parts.entries()) {
         if (this.cancelled) throw BackupError.cancelled();
@@ -358,118 +402,129 @@ export class BackupEngine {
         let allSucceeded = true;
         const errorLines: string[] = [];
         const partDenied = denied.count;
-        for (const [i, chunk] of chunks.entries()) {
-          if (this.cancelled) throw BackupError.cancelled();
-          const baseSeen = seen;
-          const baseFiles = partFiles;
-          const baseBytes = partBytes;
-          const position = {
-            part: part.target,
-            partIndex: index + 1,
-            partCount: parts.length,
-            folderIndex: i + 1,
-            folderCount: chunks.length,
-            folderName: chunk.label,
-          };
-          tracker.copy({
-            ...position,
-            listing: true,
-            files: files + baseFiles,
-            bytes: bytes + baseBytes,
-            processed: done + baseSeen,
-            current: "",
-          });
-          const r = await runRsync(
-            {
-              part,
-              dest,
-              linkDest,
-              resumeLinkDests,
-              dryRun,
-              forceRecopy: i === 0 ? (params.forceRecopy?.[part.target] ?? []) : [],
-              filters: chunk.filters,
-              deleteExcluded: chunk.filters.length === 0,
-            },
-            {
-              binary,
-              group: this.copyGroup,
-              measure: true,
-              onProgress: (n, m, current, b) => {
-                seen = baseSeen + m;
-                tracker.copy({
-                  ...position,
-                  listing: m === 0,
-                  files: files + baseFiles + n,
-                  bytes: bytes + baseBytes + b,
-                  processed: done + baseSeen + m,
-                  current,
-                });
+        try {
+          for (const [i, chunk] of chunks.entries()) {
+            if (this.cancelled) throw BackupError.cancelled();
+            const baseSeen = seen;
+            const baseFiles = partFiles;
+            const baseBytes = partBytes;
+            const position = {
+              part: part.target,
+              partIndex: index + 1,
+              partCount: parts.length,
+              folderIndex: i + 1,
+              folderCount: chunks.length,
+              folderName: chunk.label,
+            };
+            tracker.copy({
+              ...position,
+              listing: true,
+              files: files + baseFiles,
+              bytes: bytes + baseBytes,
+              processed: done + baseSeen,
+              current: "",
+            });
+            const r = await runRsync(
+              {
+                part,
+                dest,
+                linkDest,
+                resumeLinkDests,
+                dryRun,
+                forceRecopy: i === 0 ? (params.forceRecopy?.[part.target] ?? []) : [],
+                filters: chunk.filters,
+                deleteExcluded: chunk.filters.length === 0,
               },
-            },
-          );
-          seen = baseSeen + r.examined;
-          partFiles += r.transferred;
-          partBytes += r.bytes;
-          status = worstStatus(status, r.status);
-          if (r.status !== 0) allSucceeded = false;
-          if (r.errors) errorLines.push(r.errors);
-          denied.merge(r.denied);
-        }
-        const errors = errorLines.join("\n");
-        // Reprise copiée par morceaux (sans --delete-excluded) : une passe qui ne copie rien retire ce qui a disparu de
-        // la source et ce qui est désormais exclu. Seulement si toutes les copies ont réussi et que la source est
-        // lisible : une source absente ne doit jamais vider la version (0fa14ea).
-        if (
-          resumed &&
-          !dryRun &&
-          chunks.length > 1 &&
-          allSucceeded &&
-          !this.cancelled &&
-          (await readable(part.source))
-        ) {
-          tracker.copy({ part: part.target, listing: false, current: "" });
-          await runRsync(
-            { part, dest, linkDest: null, dryRun: false, extraArgs: ["--existing", "--ignore-existing"] },
-            { binary, group: this.copyGroup },
-          );
-        }
-        // Total retenu pour la prochaine fois : le comptage complet de la partie ; à défaut, les fichiers vus, sauf
-        // en reprise (les fichiers déjà là n'y figurent pas : l'ancien total est gardé).
-        const n = counted.get(part.target);
-        if (n !== undefined) filesByPart[part.target] = n;
-        else if (!resumed) filesByPart[part.target] = seen;
-        processed += seen;
-        if (this.cancelled) throw BackupError.cancelled();
-        if (isPartialTransfer(status)) {
-          // Transfert partiel entièrement expliqué par des refus de macOS : compté à part (`permissionDenied`).
-          // (rsync GNU ajoute sa ligne de synthèse « some files/attrs were not transferred ».)
-          const other = errors.split("\n").filter((l) => l !== "" && !isPartialSummary(l));
-          const onlyDenied = other.length === 0 && denied.count > partDenied;
-          if (!onlyDenied)
-            warnings.push(t("backup.warning.partial", part.target, status) + (errors ? `\n${errors}` : ""));
-        } else if (status !== 0) {
-          throw BackupError.rsyncFailed(part.target, status, errors);
-        }
-        // Partie copiée : ses copies mises de côté ne servent plus. Copie partielle : ce qui n'a pas pu être refait
-        // revient d'abord des copies mises de côté, de chacune, la plus récente d'abord (un fichier peut n'être que dans
-        // une copie plus ancienne). Restauration en échec ou annulée : les copies restent pour la prochaine reprise.
-        if (resumeLinkDests.length > 0) {
-          if (!allSucceeded) {
-            for (const from of resumeLinkDests) {
-              const r = await restoreMissing(binary, from, dest, this.copyGroup);
-              if (r.cancelled || this.cancelled) throw BackupError.cancelled();
-              if (r.status !== 0) throw BackupError.rsyncFailed(part.target, r.status, r.errors);
-            }
+              {
+                binary,
+                group: this.copyGroup,
+                measure: true,
+                onProgress: (n, m, current, b) => {
+                  seen = baseSeen + m;
+                  tracker.copy({
+                    ...position,
+                    listing: m === 0,
+                    files: files + baseFiles + n,
+                    bytes: bytes + baseBytes + b,
+                    processed: done + baseSeen + m,
+                    current,
+                  });
+                },
+              },
+            );
+            seen = baseSeen + r.examined;
+            partFiles += r.transferred;
+            partBytes += r.bytes;
+            status = worstStatus(status, r.status);
+            if (r.status !== 0) allSucceeded = false;
+            if (r.errors) errorLines.push(r.errors);
+            denied.merge(r.denied);
           }
-          await rm(path.join(work, RESUME_DIR, part.target), { recursive: true, force: true });
+          const errors = errorLines.join("\n");
+          // Reprise copiée par morceaux (sans --delete-excluded) : une passe qui ne copie rien retire ce qui a disparu de
+          // la source et ce qui est désormais exclu. Seulement si toutes les copies ont réussi et que la source est
+          // lisible : une source absente ne doit jamais vider la version (0fa14ea).
+          if (
+            resumed &&
+            !dryRun &&
+            chunks.length > 1 &&
+            allSucceeded &&
+            !this.cancelled &&
+            (await readable(part.source))
+          ) {
+            tracker.copy({ part: part.target, listing: false, current: "" });
+            await runRsync(
+              { part, dest, linkDest: null, dryRun: false, extraArgs: ["--existing", "--ignore-existing"] },
+              { binary, group: this.copyGroup },
+            );
+          }
+          // Total retenu pour la prochaine fois : le comptage complet de la partie ; à défaut, les fichiers vus, sauf
+          // en reprise (les fichiers déjà là n'y figurent pas : l'ancien total est gardé).
+          const n = counted.get(part.target);
+          if (n !== undefined) filesByPart[part.target] = n;
+          else if (!resumed) filesByPart[part.target] = seen;
+          processed += seen;
+          if (this.cancelled) throw BackupError.cancelled();
+          if (isPartialTransfer(status)) {
+            // Transfert partiel entièrement expliqué par des refus de macOS : compté à part (`permissionDenied`).
+            // (rsync GNU ajoute sa ligne de synthèse « some files/attrs were not transferred ».)
+            const other = errors.split("\n").filter((l) => l !== "" && !isPartialSummary(l));
+            const onlyDenied = other.length === 0 && denied.count > partDenied;
+            if (!onlyDenied)
+              warnings.push(t("backup.warning.partial", part.target, status) + (errors ? `\n${errors}` : ""));
+          } else if (status !== 0) {
+            throw BackupError.rsyncFailed(part.target, status, errors);
+          }
+          // Partie copiée : ses copies mises de côté ne servent plus. Copie partielle : ce qui n'a pas pu être refait
+          // revient d'abord des copies mises de côté, de chacune, la plus récente d'abord (un fichier peut n'être que dans
+          // une copie plus ancienne). Restauration en échec ou annulée : les copies restent pour la prochaine reprise.
+          if (resumeLinkDests.length > 0) {
+            if (!allSucceeded) {
+              for (const from of resumeLinkDests) {
+                const r = await restoreMissing(binary, from, dest, this.copyGroup);
+                if (r.cancelled || this.cancelled) throw BackupError.cancelled();
+                if (r.status !== 0) throw BackupError.rsyncFailed(part.target, r.status, r.errors);
+              }
+            }
+            await rm(path.join(work, RESUME_DIR, part.target), { recursive: true, force: true });
+          }
+        } catch (error) {
+          // Échec de rsync sur cette partie : noté, et la copie passe à la partie suivante. Une annulation ou une autre
+          // erreur (destination disparue…) touche toutes les parties et arrête la copie.
+          if (!(error instanceof BackupError) || error.reason !== "rsyncFailed" || this.cancelled) throw error;
+          failedParts.push({ target: part.target, error: error.message });
+          params.log?.(`part ${part.target} failed, continuing: ${error.message}`);
+          processed += seen;
+          continue;
         }
         bytesByPart[part.target] = partBytes;
         files += partFiles;
         bytes += partBytes;
         tracker.copy({ part: part.target, files, bytes, processed, listing: false, current: "" });
       }
-      // Toutes les parties copiées : rien de mis de côté ne doit entrer dans la version.
-      if (!dryRun) await rm(path.join(work, RESUME_DIR), { recursive: true, force: true });
+      // Toutes les parties copiées : rien de mis de côté ne doit entrer dans la version. Parties en échec : leurs copies
+      // restent jusqu'à `finish`, qui les garde pour la reprise.
+      if (!dryRun && failedParts.length === 0) await rm(path.join(work, RESUME_DIR), { recursive: true, force: true });
     } finally {
       // Copie finie, annulée ou en échec : le comptage n'a plus d'utilité.
       countGroup.abort();
@@ -499,6 +554,7 @@ export class BackupEngine {
       bytes,
       warnings,
       permissionDenied: denied.value(),
+      failedParts,
     };
   }
 
@@ -522,8 +578,19 @@ export class BackupEngine {
       permissionDenied: c.permissionDenied,
       deletedVersions: deleted,
       duration: (Date.now() - c.start) / 1000,
+      failedParts: c.failedParts,
     });
     if (c.dryRun) return outcome(null, []);
+
+    // Sauvegarde par partie : les parties en échec partent dans une version incomplète, reprise la prochaine fois ;
+    // les autres forment une version partielle. Aucune partie réussie : la version de travail reste à reprendre.
+    const failed = new Set(c.failedParts.map((f) => f.target));
+    const parts = c.parts.filter((p) => !failed.has(p.target));
+    if (failed.size > 0) {
+      if (parts.length === 0) throw BackupError.partsFailed(c.failedParts.map((f) => f.error));
+      await keepFailedForResume(c, [...failed]);
+    }
+    const partial = c.partial || failed.size > 0;
 
     tracker.step("listing");
     await writeChecksums(c.work, c.sources, {
@@ -537,19 +604,20 @@ export class BackupEngine {
       date: c.now,
       machine: c.machine,
       macos: await (this.options.macos ?? macOSVersionString)(),
-      parts: c.parts,
+      parts,
       bytesTransferred: c.bytes,
-      partial: c.partial,
+      partial,
     });
 
     const name = path.basename(c.work).slice(INCOMPLETE_PREFIX.length);
     await rename(c.work, path.join(c.versionsDir, name));
-    if (!c.partial) {
+    if (!partial) {
       const latest = path.join(c.versionsDir, LATEST_LINK);
       await unlink(latest).catch(() => {});
       await symlink(name, latest).catch(() => {});
     }
-    const deleted = await this.applyRetention(c.versionsDir, c.retention, c.now);
+    // Versions en trop supprimées seulement après une réussite : pas quand des parties ont échoué.
+    const deleted = failed.size > 0 ? [] : await this.applyRetention(c.versionsDir, c.retention, c.now);
     return outcome(name, deleted);
   }
 

@@ -65,6 +65,12 @@
   margin-top: var(--space-6);
 }
 
+.savedParts {
+  margin: var(--space-2) 0 0;
+  font: var(--text-meta);
+  color: var(--color-text-secondary);
+}
+
 .errorText {
   display: -webkit-box;
   overflow: hidden;

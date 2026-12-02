@@ -48,6 +48,11 @@ export class BackupError extends Error {
     return new BackupError("rsyncFailed", text, part, status, detail);
   }
 
+  /** Toutes les parties ont échoué : leurs messages, une partie par paragraphe. */
+  static partsFailed(messages: readonly string[]): BackupError {
+    return new BackupError("rsyncFailed", messages.join("\n\n"));
+  }
+
   static cancelled(): BackupError {
     return new BackupError("cancelled", t("backup.error.cancelled"));
   }
