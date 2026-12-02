@@ -337,20 +337,21 @@ export async function runRsync(request: RsyncRequest, run: RsyncRun): Promise<Rs
 /**
  * Reprise en échec partiel : remet dans `dest` ce que la tentative précédente avait copié (`from`) et que cette copie
  * n'a pas pu refaire (dossier devenu illisible…). Liens physiques, jamais de réécriture (`--ignore-existing`), aucune
- * suppression : après un échec, rien de ce qui était déjà sauvegardé ne disparaît.
+ * suppression : après un échec, rien de ce qui était déjà sauvegardé ne disparaît. Rend le code de rsync : l'appelant
+ * ne retire la copie mise de côté qu'après une restauration réussie.
  */
 export async function restoreMissing(
   binary: RsyncBinary,
   from: string,
   dest: string,
   group?: ProcessGroup,
-): Promise<void> {
-  await start(binary.path, [ARCHIVE, "--ignore-existing", `--link-dest=${from}`, `${from}/`, `${dest}/`], {
+): Promise<{ status: number; errors: string; cancelled: boolean }> {
+  const r = await start(binary.path, [ARCHIVE, "--ignore-existing", `--link-dest=${from}`, `${from}/`, `${dest}/`], {
     group,
-    stderr: "ignore",
     captureStdout: false,
     onData: () => {},
   }).result;
+  return { status: r.code ?? -1, errors: r.stderrTail.join("\n"), cancelled: r.cancelled || !r.launched };
 }
 
 async function exists(p: string): Promise<boolean> {

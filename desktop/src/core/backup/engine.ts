@@ -454,9 +454,16 @@ export class BackupEngine {
           throw BackupError.rsyncFailed(part.target, status, errors);
         }
         // Partie copiée : ses copies mises de côté ne servent plus. Copie partielle : ce qui n'a pas pu être refait
-        // revient d'abord de la copie précédente.
+        // revient d'abord des copies mises de côté, de chacune, la plus récente d'abord (un fichier peut n'être que dans
+        // une copie plus ancienne). Restauration en échec ou annulée : les copies restent pour la prochaine reprise.
         if (resumeLinkDests.length > 0) {
-          if (!allSucceeded) await restoreMissing(binary, resumeLinkDests[0]!, dest, this.copyGroup);
+          if (!allSucceeded) {
+            for (const from of resumeLinkDests) {
+              const r = await restoreMissing(binary, from, dest, this.copyGroup);
+              if (r.cancelled || this.cancelled) throw BackupError.cancelled();
+              if (r.status !== 0) throw BackupError.rsyncFailed(part.target, r.status, r.errors);
+            }
+          }
           await rm(path.join(work, RESUME_DIR, part.target), { recursive: true, force: true });
         }
         bytesByPart[part.target] = partBytes;
