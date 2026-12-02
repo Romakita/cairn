@@ -12,7 +12,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { BackupEngine, RESUME_DIR } from "../../src/core/backup/engine.ts";
+import { BackupEngine, keepFailedForResume, RESUME_DIR } from "../../src/core/backup/engine.ts";
+import { readDamaged, writeDamaged } from "../../src/core/backup/integrity.ts";
 import { BackupService } from "../../src/core/backup/run.ts";
 import {
   decodeRunState,
@@ -21,11 +22,18 @@ import {
   encodeRunState,
   loadRunState,
   recordParts,
+  updateRunState,
 } from "../../src/core/backup/run-state.ts";
 import { backupPart } from "../../src/core/backup/types.ts";
-import { INCOMPLETE_PREFIX, LATEST_LINK, listVersions, versionsDir } from "../../src/core/backup/versions.ts";
+import {
+  INCOMPLETE_PREFIX,
+  LATEST_LINK,
+  listVersions,
+  versionName,
+  versionsDir,
+} from "../../src/core/backup/versions.ts";
 import { RECOMMENDED_RETENTION } from "../../src/core/config.ts";
-import { testConfig, testDeps, testPaths, withTempDir, writeFile } from "../helpers/backup-env.ts";
+import { TestClock, testConfig, testDeps, testPaths, withTempDir, writeFile } from "../helpers/backup-env.ts";
 
 /** rsync qui échoue (code 11, disque plein) pour toute copie dont un argument contient `marker`, tant que `fail` existe. */
 function rsyncFailingOn(dir: string, marker: string): { path: string; heal: () => void } {
@@ -157,6 +165,50 @@ describe("sauvegarde par partie", () => {
       expect(ds.lastError).toContain("folders/big");
       expect(ds.parts?.["folders/small"]?.lastSuccess).toBeInstanceOf(Date);
       expect(ds.parts?.["folders/big"]?.lastError).toContain("No space left on device");
+    });
+  }, 60_000);
+
+  test("relance dans la même seconde : la version incomplète de reprise n'est jamais le dossier de travail", async () => {
+    await withTempDir(async (dir) => {
+      const vdir = path.join(dir, "versions");
+      const now = new Date("2026-12-02T10:00:00Z");
+      // Version incomplète laissée par une première tentative (`now + 1 s`), reprise dans la même seconde.
+      const work = path.join(vdir, INCOMPLETE_PREFIX + versionName(new Date(now.getTime() + 1000)));
+      writeFile(path.join(work, RESUME_DIR, "folders/big/1/old.bin"), 10);
+      writeFile(path.join(work, "folders/big/new.bin"), 10);
+      const next = await keepFailedForResume({ work, versionsDir: vdir, now }, ["folders/big"]);
+      expect(next).not.toBe(work);
+      expect(path.basename(next) > path.basename(work)).toBe(true);
+      expect(existsSync(path.join(next, RESUME_DIR, "folders/big/1/old.bin"))).toBe(true);
+      expect(existsSync(path.join(next, RESUME_DIR, "folders/big/2/new.bin"))).toBe(true);
+    });
+  });
+
+  test("une partie en échec garde ses fichiers abîmés dans l'état de la destination", async () => {
+    await withTempDir(async (dir) => {
+      const small = path.join(dir, "small");
+      const big = path.join(dir, "big");
+      writeFile(path.join(small, "a.txt"), 10);
+      writeFile(path.join(big, "b.bin"), 1000);
+      const paths = testPaths(dir);
+      const config = testConfig([big, small], [{ id: "disk", path: path.join(dir, "dest") }]);
+      // 1. Sauvegarde complète, puis un fichier de folders/big est déclaré abîmé dans cette version.
+      const clock = new TestClock(new Date());
+      const [first] = await new BackupService(paths, config, testDeps({ now: clock.now })).run();
+      const vdir = versionsDir(path.join(dir, "dest"), "m");
+      const v1 = first!.outcome!.version!;
+      await writeDamaged(path.join(vdir, v1), ["folders/big/b.bin"]);
+      await updateRunState(paths, (s) => {
+        s.destinations.disk!.damagedVersions = [v1];
+      });
+      // 2. La copie de folders/big échoue : rien n'a été recopié, la version reste abîmée.
+      const rsync = rsyncFailingOn(path.join(dir, "bin"), "/big");
+      clock.advance(60_000);
+      const deps = testDeps({ now: clock.now, rsync: { path: rsync.path, gnu: false } });
+      const [second] = await new BackupService(paths, config, deps).run();
+      expect(second!.outcome?.version).toBeString(); // la version partielle (folders/small) est bien écrite
+      expect((await readDamaged(path.join(vdir, v1))).has("folders/big/b.bin")).toBe(true);
+      expect(destinationState(await loadRunState(paths), "disk").damagedVersions).toEqual([v1]);
     });
   }, 60_000);
 });

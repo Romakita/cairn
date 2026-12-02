@@ -79,6 +79,8 @@ function printResults(results: readonly BackupResult[], io: CliIO): void {
       if (r.imageCheck && !r.imageCheck.ok)
         io.err(t("cli.backup.image_check_failed", r.destination, r.imageCheck.output));
       if (o.deletedVersions.length > 0) io.out(t("cli.backup.deleted", o.deletedVersions.length));
+      // Parties en échec : la version (partielle) est écrite, mais la sauvegarde a échoué.
+      if (r.error !== null) io.err(t("cli.backup.failed", r.destination, r.error));
     } else if (r.waiting) {
       io.err(t("cli.backup.waiting", r.destination));
     } else {
@@ -235,5 +237,5 @@ export async function backup({ args, store, io, context }: CommandEnv): Promise<
   }
   if (json) printJSON({ full_disk_access: access, results: results.map(resultJSON) }, io);
   else printResults(results, io);
-  return results.every((r) => r.outcome !== null) ? Exit.ok : Exit.failure;
+  return results.every((r) => r.outcome !== null && r.error === null) ? Exit.ok : Exit.failure;
 }

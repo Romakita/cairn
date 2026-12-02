@@ -723,3 +723,34 @@ describe("cli backup, verify, restore", () => {
     expect(r.err).toContain("Not a Cairn version nor a backup.sh backup");
   });
 });
+
+describe("cli backup par partie", () => {
+  test("un dossier en échec : la version partielle est affichée, l'erreur aussi, et la commande échoue", async () => {
+    const s = sample();
+    const big = path.join(s.dir, "big");
+    writeSized(path.join(big, "b.bin"), 1000);
+    writeFileSync(
+      s.cfg,
+      `version = 1\n[[folders]]\npath = "${s.src}"\n[[folders]]\npath = "${big}"\n[[destinations]]\nid = "local"\nprovider = "local"\npath = "${s.dest}"\nencrypted = false\n`,
+    );
+    // rsync qui échoue (disque plein) sur le dossier `big` seulement.
+    const bin = path.join(s.dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    const rsync = path.join(bin, "rsync");
+    writeFileSync(
+      rsync,
+      `#!/bin/sh\nfor a in "$@"; do case "$a" in */big*) echo "rsync: write failed: No space left on device" >&2; exit 11;; esac; done\nexec /usr/bin/rsync "$@"\n`,
+    );
+    chmodSync(rsync, 0o755);
+    const context = { ...s.context, backup: { ...s.context.backup, rsync: { path: rsync, gnu: false } } };
+    const r = await run(["backup", "--only", "folders", "--config", s.cfg], context);
+    expect(r.code).toBe(Exit.failure);
+    expect(r.out).toContain("folders/src");
+    expect(r.err).toContain("folders/big");
+    const json = await run(["backup", "--only", "folders", "--json", "--config", s.cfg], context);
+    expect(json.code).toBe(Exit.failure);
+    const result = JSON.parse(json.out).results[0];
+    expect(result.version).toBeString();
+    expect(result.error).toContain("folders/big");
+  }, 60_000);
+});
