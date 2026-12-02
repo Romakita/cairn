@@ -8,7 +8,7 @@ import { lstat, mkdir, readdir, rename, rm, symlink, unlink } from "../fs-promis
 import { DeniedCounter, type PermissionDenied } from "../full-disk-access.ts";
 import { t } from "../l10n.ts";
 import { ProcessGroup } from "../process.ts";
-import { countFiles } from "./count.ts";
+import { countParts } from "./count.ts";
 import { writeChecksums } from "./integrity.ts";
 import { type ManifestExtra, macOSVersionString, writeManifest } from "./manifest.ts";
 import { DestinationTracker } from "./progress.ts";
@@ -309,8 +309,8 @@ export class BackupEngine {
       for (const rel of await pruneRemovedParts(work, parts)) params.log?.(`removed part ${rel} from resumed version`);
     }
 
-    // Comptage pendant la copie (4 rsync -n par partie). Le total connu d'une sauvegarde précédente sert jusqu'à la
-    // fin du nouveau comptage ; les compteurs restent visibles pendant tout le comptage.
+    // Comptage pendant la copie (4 rsync -n, une pile de morceaux commune à toutes les parties). Le total connu d'une
+    // sauvegarde précédente sert jusqu'à la fin du nouveau comptage ; les compteurs restent visibles tout du long.
     const expected = params.expectedFiles ?? {};
     const known =
       parts.length > 0 && parts.every((p) => expected[p.target] !== undefined)
@@ -322,17 +322,14 @@ export class BackupEngine {
     const counted = new Map<string, number>();
     tracker.startCounting(known);
     const counting = (async () => {
-      for (const part of parts) {
-        if (countGroup.isAborted) return;
-        const n = await countFiles(part, {
-          binary,
-          group: countGroup,
-          onWorker: (i, w) => tracker.counter(i, w),
-          onFound: (d) => tracker.found(d),
-        });
-        if (countGroup.isAborted) return;
-        counted.set(part.target, n);
-      }
+      await countParts(parts, {
+        binary,
+        group: countGroup,
+        onWorker: (i, w) => tracker.counter(i, w),
+        onFound: (d) => tracker.found(d),
+        onPart: (part, n) => counted.set(part.target, n),
+      });
+      if (countGroup.isAborted) return;
       tracker.countingDone([...counted.values()].reduce((a, b) => a + b, 0));
     })().catch(() => {});
 
