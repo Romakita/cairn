@@ -67,21 +67,22 @@ export function isActive(p: DestinationProgress): boolean {
   return p.result === null;
 }
 
-/** Phases affichées sur la carte, dans l'ordre (le comptage tourne en même temps que la copie). */
-export const SHOWN_PHASES = ["preparing", "counting", "copying", "finishing", "done"] as const;
+/**
+ * Phases affichées sur la carte, dans l'ordre. Le comptage n'en est pas une : il tourne pendant la copie (deux étapes
+ * actives en même temps se liraient comme un bug) et se voit sous la progression et dans les compteurs.
+ */
+export const SHOWN_PHASES = ["preparing", "copying", "finishing", "done"] as const;
 export type ShownPhase = (typeof SHOWN_PHASES)[number];
 
 /** État de chaque phase affichée : faite, en cours ou à venir. */
 export function phaseStates(p: DestinationProgress): Record<ShownPhase, "done" | "current" | "todo"> {
-  const counting = p.counting !== null && !p.counting.done;
-  const copying = p.copy !== null && p.finishing === null && p.result === null;
+  const copying =
+    (p.copy !== null || (p.counting !== null && !p.counting.done)) && p.finishing === null && p.result === null;
   const finished = p.result !== null;
   const after = (phase: ShownPhase) => {
     switch (phase) {
       case "preparing":
         return p.counting !== null || p.copy !== null || p.finishing !== null || finished;
-      case "counting":
-        return p.counting?.done === true;
       case "copying":
         return p.finishing !== null || (finished && p.copy !== null);
       case "finishing":
@@ -94,8 +95,6 @@ export function phaseStates(p: DestinationProgress): Record<ShownPhase, "done" |
     switch (phase) {
       case "preparing":
         return p.phase === "preparing";
-      case "counting":
-        return counting;
       case "copying":
         return copying;
       case "finishing":

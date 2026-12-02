@@ -8,8 +8,8 @@ import { Fmt } from "../../../core/format.ts";
 import { t } from "../../../core/l10n.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MiddleText } from "../../ui/MiddleText.tsx";
+import { OrbitRing } from "../../ui/OrbitRing.tsx";
 import { ProgressBar } from "../../ui/ProgressBar.tsx";
-import { ProgressRing } from "../../ui/SidebarRow.tsx";
 import { Spinner } from "../../ui/Spinner.tsx";
 import { WorkerRow } from "../../ui/WorkerRow.tsx";
 import {
@@ -43,42 +43,33 @@ function percentLabel(fraction: number): string {
 }
 
 function Ring({ fraction }: { fraction: number | undefined }) {
+  // L'arc tourne pendant toute la sauvegarde ; le pourcentage n'apparaît que lorsqu'il peut être calculé.
   return (
-    <div className={styles.ring}>
-      {fraction === undefined ? (
-        <span className={styles.ringTrack} aria-hidden="true" />
-      ) : (
-        <ProgressRing fraction={fraction} size={84} stroke={8} />
-      )}
-      <span className={styles.ringCenter}>
-        {fraction === undefined ? (
-          <Spinner size="large" />
-        ) : (
-          <span className={styles.ringValue}>{percentLabel(fraction)}</span>
-        )}
-      </span>
-    </div>
+    <OrbitRing>
+      {fraction !== undefined && <span className={styles.ringValue}>{percentLabel(fraction)}</span>}
+    </OrbitRing>
   );
 }
 
+/** Étapes en haut de la carte : pastille (coche, ou numéro) et nom dessous, reliées par un trait rempli jusqu'à
+ * l'étape en cours. */
 function Phases({ progress }: { progress: DestinationProgress }) {
   const states = phaseStates(progress);
   return (
     <ol className={styles.phases} aria-label={t("backup.ui.phases")}>
       {SHOWN_PHASES.map((phase, i) => (
-        <Fragment key={phase}>
-          {i > 0 && <li className={styles.phaseLine} aria-hidden="true" data-state={states[phase]} />}
-          <li
-            className={styles.phase}
-            data-state={states[phase]}
-            aria-current={states[phase] === "current" ? "step" : undefined}
-          >
-            <span className={styles.phaseMark} aria-hidden="true">
-              {states[phase] === "done" ? <Icon icon={Check} size={10} /> : null}
-            </span>
-            {t(`backup.ui.phase.${phase}`)}
-          </li>
-        </Fragment>
+        <li
+          key={phase}
+          className={styles.phase}
+          data-state={states[phase]}
+          aria-current={states[phase] === "current" ? "step" : undefined}
+        >
+          {i > 0 && <span className={styles.phaseLine} aria-hidden="true" />}
+          <span className={styles.phaseMark} aria-hidden="true">
+            {states[phase] === "done" ? <Icon icon={Check} size={14} /> : i + 1}
+          </span>
+          <span className={styles.phaseLabel}>{t(`backup.ui.phase.${phase}`)}</span>
+        </li>
       ))}
     </ol>
   );
@@ -139,8 +130,24 @@ export function ProgressCard({ progress: p, label, copyingTo }: ProgressCardProp
     summary = copySummary(p);
     detail = p.copy ? partLine(p.copy) : null;
   }
+  // Destination en attente de son tour : une ligne, sans étapes ni grand anneau ; la carte complète apparaît quand
+  // sa copie commence.
+  if (p.phase === "waiting") {
+    return (
+      <section
+        className={`${styles.card} ${styles.compact}`}
+        aria-label={t("backup.ui.progress_of", label)}
+        data-phase={p.phase}
+      >
+        <OrbitRing size={22} stroke={3} />
+        <span className={styles.compactLabel}>{label}</span>
+        {summary && <MiddleText text={summary} className={styles.compactSummary} />}
+      </section>
+    );
+  }
   return (
     <section className={styles.card} aria-label={t("backup.ui.progress_of", label)} data-phase={p.phase}>
+      <Phases progress={p} />
       <div className={styles.top}>
         <Ring fraction={fraction} />
         <div className={styles.main}>
@@ -148,10 +155,7 @@ export function ProgressCard({ progress: p, label, copyingTo }: ProgressCardProp
             <h3 className={styles.title}>{progressTitle(p)}</h3>
             <span className={styles.destination}>{label}</span>
           </div>
-          <ProgressBar
-            value={fraction ?? (p.phase === "waiting" || p.phase === "preparing" ? 0 : undefined)}
-            label={progressTitle(p)}
-          />
+          <ProgressBar value={fraction ?? (p.phase === "preparing" ? 0 : undefined)} label={progressTitle(p)} />
           {/* Une seule ligne, coupée au milieu : un long chemin ne doit pas faire grandir la carte. */}
           {summary && <MiddleText text={summary} className={styles.summary} />}
           {detail && <MiddleText text={detail} className={styles.detail} />}
@@ -161,7 +165,6 @@ export function ProgressCard({ progress: p, label, copyingTo }: ProgressCardProp
               {countingLine(p)}
             </p>
           )}
-          <Phases progress={p} />
         </div>
       </div>
       {copying && p.copy && (

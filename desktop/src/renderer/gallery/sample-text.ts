@@ -9,6 +9,7 @@ export const GALLERY_EXTRA_TEXT: Readonly<Record<string, readonly [string, strin
   "gallery.story.fields.checkbox": ["Checkbox", "Case à cocher"],
   "gallery.story.fields.number_stepper": ["Number stepper", "Sélecteur de nombre"],
   "gallery.story.feedback.progress_bar": ["Progress bar", "Barre de progression"],
+  "gallery.story.feedback.orbit_ring": ["Activity ring", "Anneau d'activité"],
   "gallery.story.feedback.spinner": ["Spinner", "Roue d'attente"],
   "gallery.story.feedback.stat": ["Key figures", "Chiffres clés"],
   "gallery.story.containers.sheet": ["Sheet", "Feuille"],
