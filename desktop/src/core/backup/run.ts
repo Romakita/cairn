@@ -765,7 +765,9 @@ export class BackupService {
         // Journaux des versions encore gardées : la purge des journaux les épargne.
         ds.keptLogs = await versionLogs(dir);
         // Les versions dont les fichiers abîmés viennent d'être recopiés (ou supprimées) ne comptent plus.
-        ds.damagedVersions = await stillDamaged(ds.damagedVersions, dir, c.recopy);
+        // Une partie en échec n'a rien recopié : ses fichiers abîmés le restent.
+        const recopied = Object.fromEntries(Object.entries(c.recopy).filter(([target]) => !failed.has(target)));
+        ds.damagedVersions = await stillDamaged(ds.damagedVersions, dir, recopied);
         // Vérification mensuelle : échantillon de la nouvelle version, puis l'image disque (détachée).
         if (verifyDue && outcome.version) {
           tracker.step("sample");

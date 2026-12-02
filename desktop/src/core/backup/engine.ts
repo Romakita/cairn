@@ -283,7 +283,15 @@ export async function keepFailedForResume(
   c: Pick<CopyResult, "work" | "versionsDir" | "now">,
   targets: readonly string[],
 ): Promise<string> {
-  const next = path.join(c.versionsDir, INCOMPLETE_PREFIX + versionName(new Date(c.now.getTime() + 1000)));
+  // Après la version de travail et après `now` : jamais le dossier de travail lui-même (relance dans la même seconde
+  // d'une version incomplète nommée `now + 1 s`), ni le nom de la version partielle une fois reprise et finalisée.
+  const workDate = dateOfVersion(path.basename(c.work).slice(INCOMPLETE_PREFIX.length));
+  let at = Math.max(c.now.getTime(), workDate?.getTime() ?? 0) + 1000;
+  let next = path.join(c.versionsDir, INCOMPLETE_PREFIX + versionName(new Date(at)));
+  while (await lstat(next).catch(() => null)) {
+    at += 1000;
+    next = path.join(c.versionsDir, INCOMPLETE_PREFIX + versionName(new Date(at)));
+  }
   for (const target of targets) {
     await setAsideForResume(c.work, target);
     const from = path.join(c.work, RESUME_DIR, target);
