@@ -18,13 +18,14 @@ import { BackupEngine } from "../../src/core/backup/engine.ts";
 import { attachFailure, SparseImage } from "../../src/core/backup/image.ts";
 import { readChecksums, writeChecksums } from "../../src/core/backup/integrity.ts";
 import type { DestinationProgress } from "../../src/core/backup/progress.ts";
+import { SMBProvider } from "../../src/core/backup/providers.ts";
 import { detectRsync, rsyncArgs } from "../../src/core/backup/rsync.ts";
 import { BackupService } from "../../src/core/backup/run.ts";
 import { destinationState, loadRunState, updateRunState } from "../../src/core/backup/run-state.ts";
 import { MemorySecrets } from "../../src/core/backup/secrets.ts";
-import { backupPart } from "../../src/core/backup/types.ts";
+import { backupPart, type ProviderError } from "../../src/core/backup/types.ts";
 import { INCOMPLETE_PREFIX, listVersions, versionName, versionsDir } from "../../src/core/backup/versions.ts";
-import { RECOMMENDED_RETENTION } from "../../src/core/config.ts";
+import { destination, RECOMMENDED_RETENTION } from "../../src/core/config.ts";
 import { setLanguage } from "../../src/core/l10n.ts";
 import { AC_POWER, decide } from "../../src/core/schedule/schedule.ts";
 import { TestClock, testConfig, testDeps, testPaths, withTempDir, writeFile } from "../helpers/backup-env.ts";
@@ -576,5 +577,41 @@ describe.skipIf(!native)("regressions: backup", () => {
         }
       });
     });
+  });
+});
+
+describe("regressions: backup (sans module natif)", () => {
+  test("508dac9: identifiants refusés par le NAS (NetFS 80) : le message nomme le compte, plus de « code 80 »", async () => {
+    const secrets = new MemorySecrets();
+    secrets.internet.set("syno|lenzotti.romain", "wrong");
+    const d = destination("main", "smb", { url: "smb://syno/home/cairn", username: "lenzotti.romain" });
+    const refused = (code: number) =>
+      new SMBProvider(d, {
+        secrets,
+        reachable: async () => true,
+        mountTable: async () => [],
+        mount: async () => {
+          throw Object.assign(new Error("netfs"), { code });
+        },
+      });
+    setLanguage("fr-FR");
+    try {
+      const error = (await refused(80)
+        .prepare(true)
+        .catch((e: unknown) => e)) as ProviderError;
+      // Raison et code gardés : la vérification d'une destination en tire « authenticationFailed ».
+      expect(error.reason).toBe("mountFailed");
+      expect(error.code).toBe(80);
+      expect(error.message).toContain("lenzotti.romain");
+      expect(error.message).toContain("main");
+      expect(error.message).not.toContain("code 80");
+      // Un autre code reste montré tel quel.
+      const other = (await refused(64)
+        .prepare(true)
+        .catch((e: unknown) => e)) as ProviderError;
+      expect(other.message).toContain("code 64");
+    } finally {
+      setLanguage("en-US");
+    }
   });
 });
