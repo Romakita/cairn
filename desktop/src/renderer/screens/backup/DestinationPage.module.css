@@ -66,9 +66,22 @@
 }
 
 .errorText {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
   margin: var(--space-3) 0 0;
   font: var(--text-meta);
   color: var(--tone-danger-fg);
+  overflow-wrap: anywhere;
+}
+
+.errorDetail {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 8;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 
 .columns {

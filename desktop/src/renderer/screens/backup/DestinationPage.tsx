@@ -29,6 +29,7 @@ import { IconTile } from "../../ui/IconTile.tsx";
 import { MoreButton } from "../../ui/MoreButton.tsx";
 import { Spinner } from "../../ui/Spinner.tsx";
 import { Stat } from "../../ui/Stat.tsx";
+import { Tooltip } from "../../ui/Tooltip.tsx";
 import styles from "./DestinationPage.module.css";
 import { HistoryCard } from "./HistoryCard.tsx";
 import {
@@ -288,7 +289,7 @@ export function DestinationPage({ snapshot, destination: d, onEdit, onRemove, na
                   : undefined
             }
           />
-          {failedLast && run.lastError && <p className={styles.errorText}>{run.lastError}</p>}
+          {failedLast && run.lastError && <ErrorSummary error={run.lastError} />}
         </Card>
         <Card fill label={t("backup.next")}>
           <Stat
@@ -359,5 +360,19 @@ export function DestinationPage({ snapshot, destination: d, onEdit, onRemove, na
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Résumé de la dernière erreur dans la carte « Dernière sauvegarde » : sa première ligne (« Échec de la copie de … »),
+ * sur trois lignes au plus ; le détail (sortie de rsync) reste dans l'infobulle et le journal.
+ */
+function ErrorSummary({ error }: { error: string }) {
+  const [summary = "", ...rest] = error.split("\n");
+  const detail = rest.join("\n").trim();
+  return (
+    <Tooltip block content={detail ? <span className={styles.errorDetail}>{detail}</span> : undefined}>
+      <p className={styles.errorText}>{summary}</p>
+    </Tooltip>
   );
 }
