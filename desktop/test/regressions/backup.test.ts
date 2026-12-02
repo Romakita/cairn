@@ -2,11 +2,14 @@
 import { describe, expect, test } from "bun:test";
 import { execFile } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   readlinkSync,
+  statSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
@@ -14,10 +17,10 @@ import {
 import { createServer } from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
-import { BackupEngine } from "../../src/core/backup/engine.ts";
+import { BackupEngine, RESUME_DIR } from "../../src/core/backup/engine.ts";
 import { attachFailure, SparseImage } from "../../src/core/backup/image.ts";
 import { readChecksums, writeChecksums } from "../../src/core/backup/integrity.ts";
-import type { DestinationProgress } from "../../src/core/backup/progress.ts";
+import { type DestinationProgress, DestinationTracker } from "../../src/core/backup/progress.ts";
 import { SMBProvider } from "../../src/core/backup/providers.ts";
 import { detectRsync, rsyncArgs } from "../../src/core/backup/rsync.ts";
 import { BackupService } from "../../src/core/backup/run.ts";
@@ -511,6 +514,63 @@ describe.skipIf(!native)("regressions: backup", () => {
         const text = readFileSync(path.resolve(import.meta.dir, "../../src/core/backup", f), "utf8");
         expect(text).not.toMatch(/from "electron"|Notification\(/);
       }
+    });
+  });
+
+  test("b2d6a48: une reprise ne réécrit plus en place les fichiers déjà copiés (version précédente intacte)", async () => {
+    await withTempDir(async (dir) => {
+      const src = path.join(dir, "src");
+      const dest = path.join(dir, "dest");
+      // Deux morceaux (openrsync) : un dépôt git avec un .pack en lecture seule, un fichier ordinaire.
+      mkdirSync(path.join(src, "repo/pack"), { recursive: true });
+      mkdirSync(path.join(src, "docs"), { recursive: true });
+      writeFileSync(path.join(src, "repo/pack/p.pack"), "v1 pack\n");
+      chmodSync(path.join(src, "repo/pack/p.pack"), 0o444);
+      writeFileSync(path.join(src, "docs/a.txt"), "v1 a\n");
+      const part = backupPart("folder", "folders/src", src);
+      const engine = () =>
+        new BackupEngine({ rsync: { path: "/usr/bin/rsync", gnu: false }, macos: async () => "Version 15.0" });
+      const first = await engine().run({
+        parts: [part],
+        root: dest,
+        retention: RECOMMENDED_RETENTION,
+        dryRun: false,
+        machine: "m",
+      });
+      const base = path.join(versionsDir(dest, "m"), first.version!, "folders/src");
+      // Tentative interrompue : les fichiers inchangés y sont des liens physiques vers la version précédente.
+      const work = path.join(versionsDir(dest, "m"), INCOMPLETE_PREFIX + versionName(new Date(Date.now() - 60_000)));
+      for (const rel of ["repo/pack/p.pack", "docs/a.txt"]) {
+        mkdirSync(path.dirname(path.join(work, "folders/src", rel)), { recursive: true });
+        linkSync(path.join(base, rel), path.join(work, "folders/src", rel));
+      }
+      // La source change ensuite (tailles différentes : rsync doit recopier).
+      chmodSync(path.join(src, "repo/pack/p.pack"), 0o644);
+      writeFileSync(path.join(src, "repo/pack/p.pack"), "v2 pack, longer\n");
+      chmodSync(path.join(src, "repo/pack/p.pack"), 0o444);
+      writeFileSync(path.join(src, "docs/a.txt"), "v2 a, longer\n");
+      let processed = 0;
+      const tracker = new DestinationTracker(
+        "d",
+        false,
+        (p: DestinationProgress) => {
+          processed = Math.max(processed, p.copy?.processed ?? 0);
+        },
+        { throttleMs: 0 },
+      );
+      const c = await engine().copy(
+        { parts: [part], root: dest, retention: RECOMMENDED_RETENTION, dryRun: false, machine: "m" },
+        tracker,
+      );
+      expect(c.resumed).toBe(true);
+      // Avant : la version précédente était vidée (a.txt) et le .pack échouait (code 11, « copy_file tofd »).
+      expect(readFileSync(path.join(base, "docs/a.txt"), "utf8")).toBe("v1 a\n");
+      expect(readFileSync(path.join(base, "repo/pack/p.pack"), "utf8")).toBe("v1 pack\n");
+      expect(readFileSync(path.join(work, "folders/src/docs/a.txt"), "utf8")).toBe("v2 a, longer\n");
+      expect(readFileSync(path.join(work, "folders/src/repo/pack/p.pack"), "utf8")).toBe("v2 pack, longer\n");
+      expect(statSync(path.join(work, "folders/src/repo/pack/p.pack")).mode & 0o777).toBe(0o444);
+      expect(existsSync(path.join(work, RESUME_DIR))).toBe(false); // rien de mis de côté dans la version
+      expect(processed).toBe(2); // la progression avance pendant la reprise
     });
   });
 
