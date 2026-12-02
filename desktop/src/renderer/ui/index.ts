@@ -28,6 +28,7 @@ export { MessageBar, type MessageBarProps } from "./MessageBar.tsx";
 export { MiddleText } from "./MiddleText.tsx";
 export { MoreButton, type MoreButtonProps } from "./MoreButton.tsx";
 export { NumberStepper, type NumberStepperProps } from "./NumberStepper.tsx";
+export { OrbitRing, type OrbitRingProps } from "./OrbitRing.tsx";
 export { PasswordField, type PasswordFieldProps } from "./PasswordField.tsx";
 export { PathField, type PathFieldProps, type PathSuggestion } from "./PathField.tsx";
 export { type PickerOption, PillPicker, type PillPickerProps } from "./PillPicker.tsx";

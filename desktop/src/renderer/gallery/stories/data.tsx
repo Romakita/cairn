@@ -19,6 +19,7 @@ import {
   MessageBar,
   MiddleText,
   NumberStepper,
+  OrbitRing,
   PasswordField,
   PathField,
   PopupMenu,
@@ -187,6 +188,18 @@ export const feedback = (): Story[] => [
       <Row gap={14}>
         <ProgressRing fraction={num(v, "percent") / 100} />
         <ProgressRing fraction={num(v, "percent") / 100} size={22} stroke={3} />
+      </Row>
+    ),
+  },
+  {
+    id: "feedback.orbit_ring",
+    group: "feedback",
+    component: "OrbitRing",
+    controls: [{ kind: "number", key: "percent", min: 0, max: 100, default: 30 }],
+    render: (v) => (
+      <Row gap={24}>
+        <OrbitRing>{`${num(v, "percent")} %`}</OrbitRing>
+        <OrbitRing />
       </Row>
     ),
   },

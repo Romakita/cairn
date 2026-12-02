@@ -48,7 +48,9 @@ test("progression : compteurs pendant le comptage, puis finalisation pendant que
   await expect(nas.getByText(/Counting files: .* found so far \(last backup: 48,200\)/)).toBeVisible();
   await expect(nas.getByText(/^Counter \d · /)).toHaveCount(4);
   await expect(nas.getByText(/Copy · folder 1 of 10/)).toBeVisible();
-  await expect(nas.getByRole("listitem").filter({ hasText: "Counting" })).toHaveAttribute("aria-current", "step");
+  // Le comptage tourne pendant la copie : une seule étape en cours, « Copy ».
+  await expect(nas.getByRole("listitem").filter({ hasText: "Copy" })).toHaveAttribute("aria-current", "step");
+  await expect(nas.getByRole("listitem").filter({ hasText: "Counting" })).toHaveCount(0);
   await expect(
     counting.getByRole("region", { name: "Backup to cairn" }).getByText(/Waiting: the copy to/),
   ).toBeVisible();

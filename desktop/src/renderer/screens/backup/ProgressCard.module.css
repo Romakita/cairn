@@ -14,21 +14,6 @@
   align-items: center;
 }
 
-.ring {
-  position: relative;
-  flex-shrink: 0;
-  width: 84px;
-  height: 84px;
-}
-
-.ringCenter {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .ringValue {
   font: var(--text-stat);
   font-variant-numeric: tabular-nums;
@@ -74,62 +59,6 @@
 .detail {
   font: var(--text-small);
   color: var(--color-text-secondary);
-}
-
-.phases {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin: var(--space-1) 0 0;
-  padding: 0;
-  list-style: none;
-  font: var(--text-meta);
-  color: var(--color-text-secondary);
-}
-
-.phase {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-
-.phase[data-state="current"] {
-  font: var(--text-meta-strong);
-  color: var(--color-text);
-}
-
-.phase[data-state="done"] {
-  color: var(--color-text-tertiary);
-}
-
-.phaseMark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid var(--color-field-border);
-  border-radius: var(--radius-capsule);
-}
-
-.phase[data-state="current"] .phaseMark {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  box-shadow: inset 0 0 0 2.5px var(--color-content);
-}
-
-.phase[data-state="done"] .phaseMark {
-  border-color: var(--color-text);
-  background: var(--color-text);
-  color: var(--color-content);
-}
-
-.phaseLine {
-  flex: 0 1 18px;
-  min-width: 6px;
-  height: 1.5px;
-  background: var(--color-field-border);
 }
 
 .workers {
@@ -198,13 +127,6 @@
   color: var(--color-text-secondary);
 }
 
-.ringTrack {
-  position: absolute;
-  inset: 0;
-  border: 8px solid var(--color-field);
-  border-radius: var(--radius-capsule);
-}
-
 .counting {
   display: flex;
   align-items: center;
@@ -213,4 +135,158 @@
   font: var(--text-caption);
   color: var(--color-text);
   font-variant-numeric: tabular-nums;
+}
+
+/* Étapes : 4 colonnes égales, pastille de 28 px, trait entre deux pastilles au niveau de leur centre. */
+.phases {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0 auto;
+  padding: 0;
+  width: min(100%, 640px);
+  list-style: none;
+}
+
+.phase {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--text-caption);
+  color: var(--color-text-tertiary);
+}
+
+.phaseMark {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1.5px solid var(--color-field-border);
+  border-radius: 50%;
+  background: var(--color-content);
+  font: var(--text-meta-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.phaseLabel {
+  white-space: nowrap;
+}
+
+.phaseLine {
+  position: absolute;
+  top: 13px;
+  right: calc(50% + 14px + var(--space-2));
+  left: calc(-50% + 14px + var(--space-2));
+  height: 2px;
+  overflow: hidden;
+  border-radius: var(--radius-capsule);
+  background: var(--color-field-pressed);
+}
+
+/* Remplissage animé du trait quand l'étape qu'il atteint commence. */
+.phaseLine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--color-accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform calc(var(--duration-snappy) * 2) var(--ease-out);
+}
+
+/* Reflet qui parcourt le trait vers l'étape suivante pendant l'étape en cours. */
+.phase[data-state="current"] + .phase .phaseLine::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--color-accent), transparent);
+  opacity: 0.6;
+  animation: sweep calc(var(--duration-spin) * 2) var(--ease-out) infinite;
+}
+
+.phase[data-state="done"] {
+  color: var(--color-text-secondary);
+}
+
+.phase[data-state="done"] .phaseMark {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-content);
+}
+
+.phase[data-state="current"] {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.phase[data-state="current"] .phaseMark {
+  border: 2px solid var(--color-accent);
+  color: var(--color-accent);
+  box-shadow: 0 0 0 5px var(--color-accent-halo);
+}
+
+.phase:is([data-state="done"], [data-state="current"]) .phaseLine::after {
+  transform: scaleX(1);
+}
+
+/* Onde autour de l'étape en cours. */
+.phase[data-state="current"] .phaseMark::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border: 2px solid var(--color-accent);
+  border-radius: 50%;
+  animation: ripple calc(var(--duration-spin) * 2) var(--ease-out) infinite;
+}
+
+@keyframes sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes ripple {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phase[data-state="current"] .phaseMark::after,
+  .phase[data-state="current"] + .phase .phaseLine::before {
+    animation: none;
+  }
+}
+
+/* Destination en attente : une seule ligne (anneau, nom, raison de l'attente). */
+.compact {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-8);
+}
+
+.compactLabel {
+  font: var(--text-caption);
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.compactSummary {
+  min-width: 0;
+  font: var(--text-caption);
+  color: var(--color-text-secondary);
 }
