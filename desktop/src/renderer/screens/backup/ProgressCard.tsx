@@ -152,7 +152,8 @@ export function ProgressCard({ progress: p, label, copyingTo }: ProgressCardProp
             value={fraction ?? (p.phase === "waiting" || p.phase === "preparing" ? 0 : undefined)}
             label={progressTitle(p)}
           />
-          {summary && <p className={styles.summary}>{summary}</p>}
+          {/* Une seule ligne, coupée au milieu : un long chemin ne doit pas faire grandir la carte. */}
+          {summary && <MiddleText text={summary} className={styles.summary} />}
           {detail && <MiddleText text={detail} className={styles.detail} />}
           {counting && (
             <p className={styles.counting}>
