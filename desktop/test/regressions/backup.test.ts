@@ -173,15 +173,15 @@ describe.skipIf(!native)("regressions: backup", () => {
       const r3 = wrappedRsync(path.join(dir, "bin-fail"));
       r3.failWith(23);
       const e3 = new BackupEngine({ rsync: { path: r3.path, gnu: false } });
-      const c3 = await e3.copy({
-        parts: [part],
-        root: failing,
-        retention: RECOMMENDED_RETENTION,
-        dryRun: false,
-        machine: "m",
-      });
-      expect(c3.warnings.length).toBeGreaterThan(0);
+      // Ce rsync échoue aussi pendant la restauration de la copie mise de côté : la copie s'arrête (19032fe), sans
+      // passe de nettoyage, et rien de ce qui était déjà copié n'est effacé.
+      await expect(
+        e3.copy({ parts: [part], root: failing, retention: RECOMMENDED_RETENTION, dryRun: false, machine: "m" }),
+      ).rejects.toThrow();
       expect(r3.calls().some((a) => a.includes("--existing"))).toBe(false);
+      const incomplete = readdirSync(versionsDir(failing, "m")).find((n) => n.startsWith(INCOMPLETE_PREFIX))!;
+      const kept = path.join(versionsDir(failing, "m"), incomplete, RESUME_DIR, "folders/src/1/keep.txt");
+      expect(existsSync(kept)).toBe(true);
     });
   });
 
@@ -572,6 +572,66 @@ describe.skipIf(!native)("regressions: backup", () => {
       expect(existsSync(path.join(work, RESUME_DIR))).toBe(false); // rien de mis de côté dans la version
       expect(processed).toBe(2); // la progression avance pendant la reprise
     });
+  });
+
+  describe("19032fe: reprise en copie partielle, restauration depuis les copies mises de côté", () => {
+    /** Version interrompue deux fois : `g.txt` n'est que dans la copie la plus ancienne ; source à moitié illisible. */
+    const setup = (dir: string) => {
+      const src = path.join(dir, "src");
+      const dest = path.join(dir, "dest");
+      writeFile(path.join(src, "a/f.txt"), 10);
+      writeFile(path.join(src, "locked/g.txt"), 10);
+      const work = path.join(versionsDir(dest, "m"), INCOMPLETE_PREFIX + versionName(new Date(Date.now() - 60_000)));
+      writeFile(path.join(work, RESUME_DIR, "folders/src/1/locked/g.txt"), 10); // tentative 1
+      writeFile(path.join(work, "folders/src/a/f.txt"), 10); // tentative 2 (mise de côté à son tour)
+      chmodSync(path.join(src, "locked"), 0);
+      return { src, dest, work, part: backupPart("folder", "folders/src", src) };
+    };
+    const params = (dest: string, part: ReturnType<typeof backupPart>) => ({
+      parts: [part],
+      root: dest,
+      retention: RECOMMENDED_RETENTION,
+      dryRun: false,
+      machine: "m",
+    });
+
+    test("un fichier présent seulement dans une copie plus ancienne revient", async () => {
+      await withTempDir(async (dir) => {
+        const { src, dest, work, part } = setup(dir);
+        try {
+          const engine = new BackupEngine({ rsync: { path: "/usr/bin/rsync", gnu: false } });
+          const c = await engine.copy(params(dest, part));
+          expect(c.resumed).toBe(true);
+          expect(existsSync(path.join(work, "folders/src/locked/g.txt"))).toBe(true);
+          expect(existsSync(path.join(work, "folders/src/a/f.txt"))).toBe(true);
+          expect(existsSync(path.join(work, RESUME_DIR))).toBe(false);
+        } finally {
+          chmodSync(path.join(src, "locked"), 0o700);
+        }
+      });
+    }, 60_000);
+
+    test("restauration en échec : la copie s'arrête et les copies mises de côté restent", async () => {
+      await withTempDir(async (dir) => {
+        const { src, dest, work, part } = setup(dir);
+        // rsync qui échoue seulement pendant la restauration (`--ignore-existing`), comme un disque plein.
+        const bin = path.join(dir, "bin");
+        mkdirSync(bin, { recursive: true });
+        const script = path.join(bin, "rsync");
+        writeFileSync(
+          script,
+          `#!/bin/sh\nfor a in "$@"; do [ "$a" = "--ignore-existing" ] && { echo "rsync: write failed: No space left on device" >&2; exit 11; }; done\nexec /usr/bin/rsync "$@"\n`,
+        );
+        chmodSync(script, 0o755);
+        try {
+          const engine = new BackupEngine({ rsync: { path: script, gnu: false } });
+          await expect(engine.copy(params(dest, part))).rejects.toThrow("No space left on device");
+          expect(existsSync(path.join(work, RESUME_DIR, "folders/src/1/locked/g.txt"))).toBe(true);
+        } finally {
+          chmodSync(path.join(src, "locked"), 0o700);
+        }
+      });
+    }, 60_000);
   });
 
   describe("contrôle de l'image et fichiers spéciaux", () => {
