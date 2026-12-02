@@ -205,7 +205,10 @@
   inset: 0;
   background: linear-gradient(90deg, transparent, var(--color-accent), transparent);
   opacity: 0.6;
-  animation: sweep calc(var(--duration-spin) * 2) var(--ease-out) infinite;
+  animation-name: sweep;
+  animation-duration: calc(var(--duration-spin) * 2);
+  animation-timing-function: var(--ease-out);
+  animation-iteration-count: infinite;
 }
 
 .phase[data-state="done"] {
@@ -240,7 +243,10 @@
   inset: -2px;
   border: 2px solid var(--color-accent);
   border-radius: 50%;
-  animation: ripple calc(var(--duration-spin) * 2) var(--ease-out) infinite;
+  animation-name: ripple;
+  animation-duration: calc(var(--duration-spin) * 2);
+  animation-timing-function: var(--ease-out);
+  animation-iteration-count: infinite;
 }
 
 @keyframes sweep {

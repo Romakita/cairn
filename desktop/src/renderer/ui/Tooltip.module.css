@@ -19,7 +19,9 @@
   box-shadow: var(--shadow-tooltip);
   font: var(--text-caption);
   pointer-events: none;
-  animation: fade var(--duration-fade) var(--ease-out);
+  animation-name: fade;
+  animation-duration: var(--duration-fade);
+  animation-timing-function: var(--ease-out);
   white-space: normal;
   user-select: none;
 }

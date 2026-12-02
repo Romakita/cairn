@@ -15,7 +15,9 @@
   z-index: 900;
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-menu);
-  animation: appear var(--duration-fade) var(--ease-out);
+  animation-name: appear;
+  animation-duration: var(--duration-fade);
+  animation-timing-function: var(--ease-out);
 }
 
 .item {

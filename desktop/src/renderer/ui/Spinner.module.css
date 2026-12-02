@@ -6,7 +6,10 @@
 
 .svg {
   display: block;
-  animation: spin var(--duration-spin) linear infinite;
+  animation-name: spin;
+  animation-duration: var(--duration-spin);
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
 }
 
 .track {

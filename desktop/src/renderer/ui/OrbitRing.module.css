@@ -30,7 +30,10 @@
     transparent calc(100% - var(--orbit-stroke)),
     black calc(100% - var(--orbit-stroke) + 0.5px)
   );
-  animation: orbit calc(var(--duration-spin) * 1.6) linear infinite;
+  animation-name: orbit;
+  animation-duration: calc(var(--duration-spin) * 1.6);
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
 }
 
 .orbit::after {

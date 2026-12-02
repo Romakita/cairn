@@ -20,6 +20,13 @@ describe("règles du design system", () => {
     expect(checkSource("src/renderer/ui/Button.tsx", '<span title="x" />')).toHaveLength(1);
   });
 
+  test("le raccourci animation avec un nom est refusé (keyframes non renommées par Bun)", () => {
+    const css = ".a {\n  animation: orbit calc(var(--duration-spin) * 1.6) linear infinite;\n}";
+    expect(checkSource("src/renderer/ui/OrbitRing.module.css", css)).toHaveLength(1);
+    expect(checkSource("src/renderer/ui/OrbitRing.module.css", "  animation-name: orbit;")).toEqual([]);
+    expect(checkSource("src/renderer/ui/OrbitRing.module.css", "    animation: none;")).toEqual([]);
+  });
+
   test("le core n'est pas concerné", () => {
     expect(checkSource("src/core/format.ts", "const red = '#f00';")).toEqual([]);
   });

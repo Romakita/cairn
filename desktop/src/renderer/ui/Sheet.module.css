@@ -7,7 +7,9 @@
   justify-content: center;
   padding: var(--space-10);
   background: var(--overlay-scrim);
-  animation: fade var(--duration-fade) var(--ease-out);
+  animation-name: fade;
+  animation-duration: var(--duration-fade);
+  animation-timing-function: var(--ease-out);
 }
 
 .sheet {
@@ -21,7 +23,9 @@
   background: var(--color-content);
   box-shadow: var(--shadow-sheet);
   outline: none;
-  animation: rise var(--duration-snappy) var(--ease-out);
+  animation-name: rise;
+  animation-duration: var(--duration-snappy);
+  animation-timing-function: var(--ease-out);
 }
 
 .header {
