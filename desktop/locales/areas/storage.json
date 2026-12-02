@@ -56,6 +56,7 @@
       }
     },
     "storage.rescan.help": "Measure the tracked folders again (read-only, ⌘R)",
+    "storage.scan.folders_more": "{1} + {2}",
     "storage.scan.unreadable": {
       "one": "{1} unreadable item",
       "other": "{1} unreadable items"
@@ -130,6 +131,7 @@
       }
     },
     "storage.rescan.help": "Mesurer à nouveau les dossiers suivis (lecture seule, ⌘R)",
+    "storage.scan.folders_more": "{1} + {2}",
     "storage.scan.unreadable": {
       "one": "{1} élément illisible",
       "other": "{1} éléments illisibles"

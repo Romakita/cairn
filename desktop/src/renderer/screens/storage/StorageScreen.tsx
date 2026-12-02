@@ -11,9 +11,9 @@ import { Banner } from "../../ui/Banner.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { MiddleText } from "../../ui/MiddleText.tsx";
+import { OrbitRing } from "../../ui/OrbitRing.tsx";
 import { PageHeader } from "../../ui/PageHeader.tsx";
 import { PillPicker } from "../../ui/PillPicker.tsx";
-import { ProgressBar } from "../../ui/ProgressBar.tsx";
 import type { ScreenProps } from "../types.ts";
 import { Cleanable } from "./Cleanable.tsx";
 import { Explorer } from "./Explorer.tsx";
@@ -201,22 +201,31 @@ function StorageContent({ snapshot, route, request, navigate }: ScreenProps & { 
   let body: ReactNode;
   if (analysis.running) {
     const p = analysis.progress;
-    const folder = roots[0] ?? "";
+    // Nom affiché : dossier suivi (l'analyse précédente peut ne pas exister), plusieurs → « workspaces + 2 ».
+    const tracked = config.config.folders.map((f) => f.path);
+    const names = (tracked.length > 0 ? tracked : roots).map((f) => f.split("/").filter(Boolean).at(-1) ?? f);
+    const name = names.length > 1 ? t("storage.scan.folders_more", names[0] ?? "", names.length - 1) : (names[0] ?? "");
+    // Pourcentage estimé sur le nombre de fichiers de l'analyse précédente (99 % au plus) ; sans elle, l'anneau
+    // tourne seul.
+    const previous = analysis.folders.reduce((n, f) => n + (f.root?.fileCount ?? 0), 0);
+    const fraction = previous > 0 && p ? Math.min(p.files / previous, 0.99) : undefined;
     body = (
-      <EmptyState
-        busy
-        heading={t("scan.progress_title", folder.split("/").filter(Boolean).at(-1) ?? folder)}
-        actions={<Button onClick={() => void api.cancelScan()}>{t("action.stop")}</Button>}
-      >
+      <div className={styles.scanning} aria-busy="true">
+        <h2 className={styles.scanTitle}>{t("scan.progress_title", name)}</h2>
+        <OrbitRing size={168} stroke={8}>
+          {fraction !== undefined && <span className={styles.scanPercent}>{Fmt.percent(fraction, 1, 0)}</span>}
+        </OrbitRing>
         <span className={styles.progressLine}>
           {t("scan.progress", Fmt.count(p?.files ?? 0), Fmt.bytes(p?.bytes ?? 0))}
           {p && p.errors > 0 && ` · ${t("storage.scan.unreadable", p.errors)}`}
         </span>
-        <span className={styles.progressBar}>
-          <ProgressBar label={t("storage.analyzing")} />
-        </span>
         {p?.current && <MiddleText text={p.current} className={styles.current} />}
-      </EmptyState>
+        <div className={styles.scanActions}>
+          <Button variant="outline" onClick={() => void api.cancelScan()}>
+            {t("action.stop")}
+          </Button>
+        </div>
+      </div>
     );
   } else if (config.config.folders.length === 0) {
     body = (

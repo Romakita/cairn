@@ -18,12 +18,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.progressBar {
-  display: block;
-  width: 320px;
-  margin: var(--space-3) 0;
-}
-
 .current {
   max-width: 520px;
   font: var(--text-mono-small);
@@ -39,4 +33,33 @@
 .meta {
   font: var(--text-meta);
   color: var(--color-text-secondary);
+}
+
+/* Analyse en cours : titre, grand anneau avec le pourcentage estimé, compteurs, chemin courant, bouton. */
+.scanning {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-5);
+  min-height: 280px;
+  padding: var(--space-11) var(--space-9);
+  text-align: center;
+}
+
+.scanTitle {
+  margin: 0 0 var(--space-3);
+  font: var(--text-sidebar-title);
+  color: var(--color-text);
+}
+
+.scanPercent {
+  font: var(--text-ring);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.scanActions {
+  margin-top: var(--space-3);
 }
