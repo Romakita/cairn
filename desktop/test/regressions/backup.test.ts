@@ -18,7 +18,7 @@ import { createServer } from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
 import { countParts } from "../../src/core/backup/count.ts";
-import { BackupEngine, RESUME_DIR } from "../../src/core/backup/engine.ts";
+import { BackupEngine, RESUME_DIR, setAsideForResume } from "../../src/core/backup/engine.ts";
 import { attachFailure, SparseImage } from "../../src/core/backup/image.ts";
 import { readChecksums, writeChecksums } from "../../src/core/backup/integrity.ts";
 import { type DestinationProgress, DestinationTracker } from "../../src/core/backup/progress.ts";
@@ -768,4 +768,47 @@ describe("regressions: backup counting", () => {
       expect(totals.get("folders/a")).toBeGreaterThanOrEqual(20);
     });
   });
+});
+
+describe("regressions: backup (copies mises de côté)", () => {
+  test("05e6b75: au-delà de 10 copies, ce que la plus ancienne est seule à avoir passe dans la suivante", async () => {
+    await withTempDir(async (dir) => {
+      const work = path.join(dir, "work");
+      const aside = path.join(work, RESUME_DIR, "folders/src");
+      for (let n = 1; n <= 10; n++) writeFile(path.join(aside, String(n), "same.txt"), n);
+      writeFile(path.join(aside, "1/locked/old.txt"), 10); // illisible à la source depuis : seulement dans la copie 1
+      writeFile(path.join(work, "folders/src/new.txt"), 10); // tentative 11
+      const copies = await setAsideForResume(work, "folders/src");
+      expect(copies).toHaveLength(10);
+      expect(existsSync(path.join(aside, "1"))).toBe(false);
+      expect(readFileSync(path.join(aside, "2/locked/old.txt"), "utf8")).toHaveLength(10);
+      expect(readFileSync(path.join(aside, "2/same.txt"), "utf8")).toHaveLength(2); // la plus récente est gardée
+    });
+  });
+
+  test("0b6a26f: une sauvegarde partielle garde les copies mises de côté des parties hors sélection", async () => {
+    await withTempDir(async (dir) => {
+      const tools = path.join(dir, "tools");
+      const dest = path.join(dir, "dest");
+      writeFile(path.join(tools, "brew.txt"), 10);
+      const vdir = versionsDir(dest, "m");
+      const work = path.join(vdir, INCOMPLETE_PREFIX + versionName(new Date(Date.now() - 60_000)));
+      // Reprise interrompue après la mise de côté du home : `.zshrc` n'est plus que dans la copie mise de côté.
+      writeFile(path.join(work, RESUME_DIR, "home/1/.zshrc"), 10);
+      const engine = new BackupEngine({ rsync: { path: "/usr/bin/rsync", gnu: false } });
+      const outcome = await engine.run({
+        parts: [backupPart("tools", "tools", tools)],
+        root: dest,
+        retention: RECOMMENDED_RETENTION,
+        dryRun: false,
+        machine: "m",
+        partial: true,
+      });
+      expect(existsSync(path.join(vdir, outcome.version!, "tools/brew.txt"))).toBe(true);
+      expect(existsSync(path.join(vdir, outcome.version!, RESUME_DIR))).toBe(false);
+      const incomplete = readdirSync(vdir).filter((n) => n.startsWith(INCOMPLETE_PREFIX));
+      expect(incomplete).toHaveLength(1);
+      expect(existsSync(path.join(vdir, incomplete[0]!, RESUME_DIR, "home/1/.zshrc"))).toBe(true);
+    });
+  }, 60_000);
 });
