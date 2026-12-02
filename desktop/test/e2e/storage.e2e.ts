@@ -82,10 +82,10 @@ test("alerte de disque critique : « Nettoyer » ouvre Nettoyable avec la prés�
 
 test("analyse en cours : progression puis arrêt", async () => {
   const page = await open("storage", "analysis-running", "&frozen=1&t=2");
-  await expect(page.getByRole("heading", { name: "Analyzing workspaces…" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Analyzing workspaces + 1…" })).toBeVisible();
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Analyzing workspaces…" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Analyzing workspaces + 1…" })).toHaveCount(0);
   await page.close();
 });
 
