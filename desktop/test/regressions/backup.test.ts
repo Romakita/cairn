@@ -174,11 +174,16 @@ describe.skipIf(!native)("regressions: backup", () => {
       const r3 = wrappedRsync(path.join(dir, "bin-fail"));
       r3.failWith(23);
       const e3 = new BackupEngine({ rsync: { path: r3.path, gnu: false } });
-      // Ce rsync échoue aussi pendant la restauration de la copie mise de côté : la copie s'arrête (19032fe), sans
+      // Ce rsync échoue aussi pendant la restauration de la copie mise de côté : la partie est en échec (19032fe), sans
       // passe de nettoyage, et rien de ce qui était déjà copié n'est effacé.
-      await expect(
-        e3.copy({ parts: [part], root: failing, retention: RECOMMENDED_RETENTION, dryRun: false, machine: "m" }),
-      ).rejects.toThrow();
+      const c3 = await e3.copy({
+        parts: [part],
+        root: failing,
+        retention: RECOMMENDED_RETENTION,
+        dryRun: false,
+        machine: "m",
+      });
+      expect(c3.failedParts.map((f) => f.target)).toEqual(["folders/src"]);
       expect(r3.calls().some((a) => a.includes("--existing"))).toBe(false);
       const incomplete = readdirSync(versionsDir(failing, "m")).find((n) => n.startsWith(INCOMPLETE_PREFIX))!;
       const kept = path.join(versionsDir(failing, "m"), incomplete, RESUME_DIR, "folders/src/1/keep.txt");
@@ -612,7 +617,7 @@ describe.skipIf(!native)("regressions: backup", () => {
       });
     }, 60_000);
 
-    test("restauration en échec : la copie s'arrête et les copies mises de côté restent", async () => {
+    test("restauration en échec : la partie est en échec et les copies mises de côté restent", async () => {
       await withTempDir(async (dir) => {
         const { src, dest, work, part } = setup(dir);
         // rsync qui échoue seulement pendant la restauration (`--ignore-existing`), comme un disque plein.
@@ -626,7 +631,8 @@ describe.skipIf(!native)("regressions: backup", () => {
         chmodSync(script, 0o755);
         try {
           const engine = new BackupEngine({ rsync: { path: script, gnu: false } });
-          await expect(engine.copy(params(dest, part))).rejects.toThrow("No space left on device");
+          const c = await engine.copy(params(dest, part));
+          expect(c.failedParts[0]?.error).toContain("No space left on device");
           expect(existsSync(path.join(work, RESUME_DIR, "folders/src/1/locked/g.txt"))).toBe(true);
         } finally {
           chmodSync(path.join(src, "locked"), 0o700);

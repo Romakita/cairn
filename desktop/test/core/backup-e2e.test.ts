@@ -94,7 +94,7 @@ describe.skipIf(!native)("backup-e2e", () => {
         // Journal sans erreur.
         const log = readFileSync(first[0]!.log!, "utf8");
         expect(log).not.toMatch(/error/i);
-        expect(log).toContain("parts: folders/projects, home, tools");
+        expect(log).toContain("parts: home, tools, folders/projects");
         for (const id of ["disk", "vault", "nas"]) expect(log).toContain(`${id}: version `);
         const state = await loadRunState(paths);
         for (const id of ["disk", "vault", "nas"]) {

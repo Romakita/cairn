@@ -145,6 +145,13 @@ export function DestinationPage({ snapshot, destination: d, onEdit, onRemove, na
   const lastSuccess = toDate(run.lastSuccess);
   const lastFailure = toDate(run.lastFailure);
   const failedLast = lastFailure !== null && (lastSuccess === null || lastFailure > lastSuccess);
+  // Sauvegarde par partie : parties sauvegardées depuis la dernière sauvegarde complète (version partielle).
+  const savedParts = Object.entries(run.parts ?? {})
+    .filter(([, p]) => {
+      const at = toDate(p.lastSuccess);
+      return at !== null && (lastSuccess === null || at > lastSuccess) && !p.lastError;
+    })
+    .map(([target]) => target);
   const waitingSince = formatDate(run.waitingSince);
   const damagedVersions = run.damagedVersions.length;
   const showVerification = snapshot.verification?.destination === d.id && verificationClosed !== snapshot.verification;
@@ -290,6 +297,9 @@ export function DestinationPage({ snapshot, destination: d, onEdit, onRemove, na
             }
           />
           {failedLast && run.lastError && <ErrorSummary error={run.lastError} />}
+          {failedLast && savedParts.length > 0 && (
+            <p className={styles.savedParts}>{t("backup.ui.stat.saved_parts", savedParts.join(", "))}</p>
+          )}
         </Card>
         <Card fill label={t("backup.next")}>
           <Stat
