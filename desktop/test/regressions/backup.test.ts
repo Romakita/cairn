@@ -17,6 +17,7 @@ import {
 import { createServer } from "node:net";
 import path from "node:path";
 import { promisify } from "node:util";
+import { countParts } from "../../src/core/backup/count.ts";
 import { BackupEngine, RESUME_DIR } from "../../src/core/backup/engine.ts";
 import { attachFailure, SparseImage } from "../../src/core/backup/image.ts";
 import { readChecksums, writeChecksums } from "../../src/core/backup/integrity.ts";
@@ -733,5 +734,32 @@ describe("regressions: backup (sans module natif)", () => {
     } finally {
       setLanguage("en-US");
     }
+  });
+});
+
+describe("regressions: backup counting", () => {
+  test("8c6c79f: les compteurs libres passent à la partie suivante sans attendre un gros dossier", async () => {
+    await withTempDir(async (dir) => {
+      // A : un seul morceau (un gros dossier) ; B : trois dossiers. Avant, A occupait un compteur et les trois autres
+      // attendaient la fin de A pour compter B ; avec une pile commune, les 4 compteurs partent tout de suite.
+      const a = path.join(dir, "a");
+      for (let i = 0; i < 20; i++) writeFile(path.join(a, `big/f${i}.txt`), 10);
+      const b = path.join(dir, "b");
+      for (let i = 0; i < 9; i++) writeFile(path.join(b, `d${i % 3}/f${i}.txt`), 10);
+      const parts = [backupPart("folder", "folders/a", a), backupPart("folder", "folders/b", b)];
+      const busy = new Set<number>();
+      const totals = new Map<string, number>();
+      await countParts(parts, {
+        binary: await detectRsync(),
+        workers: 4,
+        onWorker: (i, w) => {
+          if (!w.done) busy.add(i);
+        },
+        onPart: (part, n) => totals.set(part.target, n),
+      });
+      expect(busy).toEqual(new Set([0, 1, 2, 3]));
+      expect(totals.get("folders/b")).toBe(9);
+      expect(totals.get("folders/a")).toBeGreaterThanOrEqual(20);
+    });
   });
 });
