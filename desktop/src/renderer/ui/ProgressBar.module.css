@@ -18,7 +18,10 @@
 
 .track[data-indeterminate] .bar {
   width: 30%;
-  animation: slide calc(var(--duration-spin) * 1.6) var(--ease-out) infinite;
+  animation-name: slide;
+  animation-duration: calc(var(--duration-spin) * 1.6);
+  animation-timing-function: var(--ease-out);
+  animation-iteration-count: infinite;
 }
 
 @keyframes slide {

@@ -10,7 +10,9 @@
   background: var(--color-content);
   box-shadow: var(--shadow-menu);
   outline: none;
-  animation: appear var(--duration-fade) var(--ease-out);
+  animation-name: appear;
+  animation-duration: var(--duration-fade);
+  animation-timing-function: var(--ease-out);
 }
 
 @keyframes appear {

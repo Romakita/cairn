@@ -17,6 +17,9 @@ const UI_DIR = "src/renderer/ui/";
 const COLOR_LITERAL = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|color-mix)\(/;
 const NATIVE_ELEMENT = /<(select|input|textarea|table|button|dialog|details)\b/;
 const NATIVE_TOOLTIP = /\stitle=\{|\stitle="/;
+/** Raccourci `animation:` avec un nom : le bundler CSS de Bun renomme les `@keyframes` des modules mais pas le nom
+ * dans un raccourci qui contient `var()`, et l'animation ne joue plus. `animation-name:` est bien renommé. */
+const ANIMATION_SHORTHAND = /^\s*animation\s*:(?!\s*none\s*;)/;
 
 /** Contrôle un fichier ; `relative` est le chemin depuis desktop/. */
 export function checkSource(relative: string, source: string): StyleViolation[] {
@@ -31,6 +34,8 @@ export function checkSource(relative: string, source: string): StyleViolation[] 
     if (COLOR_LITERAL.test(code)) violations.push({ file: relative, line, rule: "couleur hors jetons", text });
     if (isMarkup && !inUi && NATIVE_ELEMENT.test(code))
       violations.push({ file: relative, line, rule: "élément natif hors de ui/", text });
+    if (relative.endsWith(".css") && ANIMATION_SHORTHAND.test(code))
+      violations.push({ file: relative, line, rule: "raccourci animation (utiliser animation-name)", text });
     if (isMarkup && NATIVE_TOOLTIP.test(code))
       violations.push({ file: relative, line, rule: "infobulle native (title)", text });
   });
