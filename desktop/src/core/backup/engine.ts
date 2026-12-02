@@ -257,6 +257,22 @@ export async function setAsideForResume(work: string, target: string): Promise<s
     .map((n) => path.join(aside, String(n)));
 }
 
+/** Parties qui ont encore des copies mises de côté dans `work` (`.cairn-resume/<partie>/<n>`). */
+export async function resumeTargets(work: string): Promise<string[]> {
+  const root = path.join(work, RESUME_DIR);
+  const out: string[] = [];
+  const visit = async (rel: string): Promise<void> => {
+    const names = await readdir(path.join(root, rel)).catch(() => [] as string[]);
+    if (rel !== "" && names.some((n) => /^\d+$/.test(n))) {
+      out.push(rel);
+      return;
+    }
+    for (const name of names) if (!name.startsWith(".")) await visit(rel === "" ? name : `${rel}/${name}`);
+  };
+  await visit("");
+  return out;
+}
+
 /**
  * Parties en échec d'une copie : leur copie interrompue (et les copies déjà mises de côté) passent dans une nouvelle
  * version incomplète (`.cairn-resume/<partie>/<n>`), que la sauvegarde suivante reprend comme toute version
@@ -547,7 +563,9 @@ export class BackupEngine {
       }
       // Toutes les parties copiées : rien de mis de côté ne doit entrer dans la version. Parties en échec : leurs copies
       // restent jusqu'à `finish`, qui les garde pour la reprise.
-      if (!dryRun && failedParts.length === 0) await rm(path.join(work, RESUME_DIR), { recursive: true, force: true });
+      // Copie partielle (`--only`, `--tool`) : les copies des parties hors sélection restent, `finish` les garde.
+      if (!dryRun && failedParts.length === 0 && !params.partial)
+        await rm(path.join(work, RESUME_DIR), { recursive: true, force: true });
     } finally {
       // Copie finie, annulée ou en échec : le comptage n'a plus d'utilité.
       countGroup.abort();
@@ -609,10 +627,11 @@ export class BackupEngine {
     // les autres forment une version partielle. Aucune partie réussie : la version de travail reste à reprendre.
     const failed = new Set(c.failedParts.map((f) => f.target));
     const parts = c.parts.filter((p) => !failed.has(p.target));
-    if (failed.size > 0) {
-      if (parts.length === 0) throw BackupError.partsFailed(c.failedParts.map((f) => f.error));
-      await keepFailedForResume(c, [...failed]);
-    }
+    if (failed.size > 0 && parts.length === 0) throw BackupError.partsFailed(c.failedParts.map((f) => f.error));
+    // Parties en échec, et parties hors d'une sélection (`--only`) dont une reprise avait mis des copies de côté : tout
+    // part dans une version incomplète, reprise ensuite. Rien de mis de côté n'est supprimé.
+    const left = (await resumeTargets(c.work)).filter((target) => !failed.has(target));
+    if (failed.size > 0 || left.length > 0) await keepFailedForResume(c, [...failed, ...left]);
     const partial = c.partial || failed.size > 0;
 
     tracker.step("listing");
