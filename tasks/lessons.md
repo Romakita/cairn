@@ -89,3 +89,9 @@ Une entrée après chaque correction de l'utilisateur. À relire au début de ch
 - Règle : pas de `just test` pour un changement simple (fusion de textes, doc, renommage local) : une vérification
   ciblée suffit (doublons de clés, `swift build` si du code change). Garder la suite complète pour un changement de
   code qui peut casser un comportement.
+
+## 2026-12-02 — Résumé rédigé en anglais
+- Erreur : après une longue session (sorties d'outils et captures en anglais), le résumé final et les messages
+  d'avancement sont passés en anglais alors que l'utilisateur écrit en français.
+- Règle : tout texte adressé à l'utilisateur est en français (avancement, récap, résumé final) ; seuls les messages de
+  commit restent en anglais.
