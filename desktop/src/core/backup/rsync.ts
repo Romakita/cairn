@@ -96,6 +96,11 @@ export interface RsyncRequest {
   dest: string;
   /** Base `--link-dest` (dossier de la partie dans la version précédente). */
   linkDest: string | null;
+  /**
+   * Reprise : copies de la partie mises de côté par les tentatives interrompues, liées avant la base (plus récente
+   * d'abord). La destination reste vide : openrsync ne réécrit jamais en place un fichier déjà là (voir `engine.ts`).
+   */
+  resumeLinkDests?: readonly string[];
   dryRun: boolean;
   /** Fichiers abîmés dans la base : jamais liés, recopiés d'abord depuis la source. */
   forceRecopy?: readonly string[];
@@ -118,6 +123,7 @@ export function rsyncArgs(
     source: string;
     dest: string;
     linkDest: string | null;
+    resumeLinkDests?: readonly string[];
     dryRun: boolean;
     filters?: readonly string[];
     extraArgs?: readonly string[];
@@ -132,6 +138,7 @@ export function rsyncArgs(
   if (files.excludeFrom) args.push(`--exclude-from=${files.excludeFrom}`);
   args.push(...(r.filters ?? []), ...(r.extraArgs ?? []));
   if (files.filesFrom) args.push("-r", `--files-from=${files.filesFrom}`);
+  for (const d of r.resumeLinkDests ?? []) args.push(`--link-dest=${d}`);
   if (r.linkDest) args.push(`--link-dest=${r.linkDest}`);
   args.push(withSlash(r.source), `${r.dest}/`);
   return args;
@@ -272,6 +279,7 @@ export async function runRsync(request: RsyncRequest, run: RsyncRun): Promise<Rs
         source: part.source,
         dest,
         linkDest: baseExists ? linkDest : null,
+        resumeLinkDests: dryRun ? [] : (request.resumeLinkDests ?? []),
         dryRun,
         filters: request.filters,
         extraArgs: request.extraArgs,
@@ -324,6 +332,25 @@ export async function runRsync(request: RsyncRequest, run: RsyncRun): Promise<Rs
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
+}
+
+/**
+ * Reprise en échec partiel : remet dans `dest` ce que la tentative précédente avait copié (`from`) et que cette copie
+ * n'a pas pu refaire (dossier devenu illisible…). Liens physiques, jamais de réécriture (`--ignore-existing`), aucune
+ * suppression : après un échec, rien de ce qui était déjà sauvegardé ne disparaît.
+ */
+export async function restoreMissing(
+  binary: RsyncBinary,
+  from: string,
+  dest: string,
+  group?: ProcessGroup,
+): Promise<void> {
+  await start(binary.path, [ARCHIVE, "--ignore-existing", `--link-dest=${from}`, `${from}/`, `${dest}/`], {
+    group,
+    stderr: "ignore",
+    captureStdout: false,
+    onData: () => {},
+  }).result;
 }
 
 async function exists(p: string): Promise<boolean> {
