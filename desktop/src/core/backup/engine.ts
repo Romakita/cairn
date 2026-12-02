@@ -18,6 +18,7 @@ import {
   isPartialSummary,
   isPartialTransfer,
   type RsyncBinary,
+  restoreMissing,
   runRsync,
   WHOLE_PART,
   worstStatus,
@@ -188,6 +189,41 @@ export async function pruneRemovedParts(work: string, parts: readonly BackupPart
   return removed;
 }
 
+/** Dossier de la version de travail où une reprise met de côté les copies déjà faites de chaque partie. */
+export const RESUME_DIR = ".cairn-resume";
+/** Copies mises de côté gardées par partie (rsync GNU accepte 20 `--link-dest`). */
+const MAX_RESUME_COPIES = 10;
+
+/**
+ * Reprise d'une partie : sa copie interrompue est mise de côté (`.cairn-resume/<partie>/<n>`) et rsync repart d'un
+ * dossier vide en la liant d'abord. Recopier par-dessus était dangereux avec openrsync : un fichier modifié depuis la
+ * tentative précédente était réécrit en place, et un fichier lié à la version précédente (lien physique) la vidait ;
+ * en lecture seule (`.pack` de git), la copie échouait (« copy_file tofd: openat: Permission denied », code 11). Partir
+ * d'un dossier vide fait aussi lister chaque fichier par rsync : la progression avance pendant la reprise. Rend les
+ * copies à lier, la plus récente d'abord.
+ */
+export async function setAsideForResume(work: string, target: string): Promise<string[]> {
+  const dest = path.join(work, target);
+  const aside = path.join(work, RESUME_DIR, target);
+  const copies = (await readdir(aside).catch(() => [] as string[]))
+    .filter((name) => /^\d+$/.test(name))
+    .map(Number)
+    .sort((a, b) => a - b);
+  const st = await lstat(dest).catch(() => null);
+  if (st?.isDirectory()) {
+    const next = (copies.at(-1) ?? 0) + 1;
+    await mkdir(aside, { recursive: true });
+    await rename(dest, path.join(aside, String(next)));
+    copies.push(next);
+  }
+  for (const n of copies.slice(0, -MAX_RESUME_COPIES))
+    await rm(path.join(aside, String(n)), { recursive: true, force: true });
+  return copies
+    .slice(-MAX_RESUME_COPIES)
+    .reverse()
+    .map((n) => path.join(aside, String(n)));
+}
+
 export class BackupEngine {
   private cancelled = false;
   /** rsync de la copie (un à la fois) et des compteurs. */
@@ -317,6 +353,7 @@ export class BackupEngine {
         // Un rsync par dossier du premier niveau : la liste de chacun est vite dressée, la progression avance dès le
         // début. rsync GNU (-H) : un seul rsync, sinon les liens physiques entre deux dossiers seraient copiés deux fois.
         const chunks = binary.gnu ? [...WHOLE_PART] : await copyChunks(part);
+        const resumeLinkDests = resumed && !dryRun ? await setAsideForResume(work, part.target) : [];
         let seen = 0;
         let partFiles = 0;
         let partBytes = 0;
@@ -350,6 +387,7 @@ export class BackupEngine {
               part,
               dest,
               linkDest,
+              resumeLinkDests,
               dryRun,
               forceRecopy: i === 0 ? (params.forceRecopy?.[part.target] ?? []) : [],
               filters: chunk.filters,
@@ -415,11 +453,19 @@ export class BackupEngine {
         } else if (status !== 0) {
           throw BackupError.rsyncFailed(part.target, status, errors);
         }
+        // Partie copiée : ses copies mises de côté ne servent plus. Copie partielle : ce qui n'a pas pu être refait
+        // revient d'abord de la copie précédente.
+        if (resumeLinkDests.length > 0) {
+          if (!allSucceeded) await restoreMissing(binary, resumeLinkDests[0]!, dest, this.copyGroup);
+          await rm(path.join(work, RESUME_DIR, part.target), { recursive: true, force: true });
+        }
         bytesByPart[part.target] = partBytes;
         files += partFiles;
         bytes += partBytes;
         tracker.copy({ part: part.target, files, bytes, processed, listing: false, current: "" });
       }
+      // Toutes les parties copiées : rien de mis de côté ne doit entrer dans la version.
+      if (!dryRun) await rm(path.join(work, RESUME_DIR), { recursive: true, force: true });
     } finally {
       // Copie finie, annulée ou en échec : le comptage n'a plus d'utilité.
       countGroup.abort();
