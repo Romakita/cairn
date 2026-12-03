@@ -617,6 +617,31 @@ describe.skipIf(!native)("regressions: backup", () => {
       });
     }, 60_000);
 
+    test("06ae263: récupération limitée aux dossiers en échec et affichée (plus d'écran figé sur « Liste des fichiers en cours »)", async () => {
+      await withTempDir(async (dir) => {
+        const { src, dest, work, part } = setup(dir);
+        // `b/old.txt` n'est plus à la source : un dossier copié sans erreur ne doit rien reprendre des copies.
+        writeFile(path.join(src, "b/new.txt"), 10);
+        writeFile(path.join(work, RESUME_DIR, "folders/src/1/b/old.txt"), 10);
+        const seen: Array<{ index: number; count: number } | null> = [];
+        const tracker = new DestinationTracker("d", false, (p) => seen.push(p.copy?.restoring ?? null), {
+          throttleMs: 0,
+        });
+        try {
+          const engine = new BackupEngine({ rsync: { path: "/usr/bin/rsync", gnu: false } });
+          await engine.copy(params(dest, part), tracker);
+          expect(existsSync(path.join(work, "folders/src/locked/g.txt"))).toBe(true); // dossier en échec : repris
+          expect(existsSync(path.join(work, "folders/src/b/new.txt"))).toBe(true);
+          expect(existsSync(path.join(work, "folders/src/b/old.txt"))).toBe(false); // dossier réussi : rien repris
+          expect(seen).toContainEqual({ index: 1, count: 2 });
+          expect(seen).toContainEqual({ index: 2, count: 2 });
+          expect(tracker.snapshot().copy?.restoring).toBeNull();
+        } finally {
+          chmodSync(path.join(src, "locked"), 0o700);
+        }
+      });
+    }, 60_000);
+
     test("restauration en échec : la partie est en échec et les copies mises de côté restent", async () => {
       await withTempDir(async (dir) => {
         const { src, dest, work, part } = setup(dir);
