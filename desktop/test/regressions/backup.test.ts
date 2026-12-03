@@ -839,7 +839,7 @@ describe("regressions: backup (copies mises de côté)", () => {
 });
 
 describe.skipIf(!native)("regressions: backup (rsync partiel)", () => {
-  test("vanished-files: fichiers disparus pendant la copie (openrsync, code 23) : une ligne de synthèse, le détail après", async () => {
+  test("5096c95: fichiers disparus pendant la copie (openrsync, code 23) : une ligne de synthèse, le détail après", async () => {
     await withTempDir(async (dir) => {
       const src = path.join(dir, "src");
       writeFile(path.join(src, "a.txt"), 10);
