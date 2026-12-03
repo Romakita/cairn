@@ -71,6 +71,8 @@ export function createFixtureApi(options: FixtureOptions): FixtureApi {
   let restoreStart: number | null = null;
   let restorePlan: RestorePlanView | null = null;
   let volumeCreated = false;
+  /** Images déverrouillées pendant cette session de l'API d'exemple (comme le catalogue du main). */
+  const restoreUnlocked = new Set<string>();
   const restorePlans = new Map<string, RestorePlanView>();
   const retentionPlans = new Map<string, { destination: string; retention: Retention }>();
   const stopped = new Set<string>();
@@ -792,13 +794,15 @@ export function createFixtureApi(options: FixtureOptions): FixtureApi {
     async planRestore(args) {
       record("planRestore", {
         ...args,
-        imagePassword: args.imagePassword ? "•••" : undefined,
+        imagePasswords: args.imagePasswords
+          ? Object.fromEntries(Object.keys(args.imagePasswords).map((k) => [k, "•••"]))
+          : undefined,
         sharePassword: args.sharePassword ? "•••" : undefined,
       });
       const source = args.source;
       if (source.kind === "destination" && !state.destinations.some((d) => d.id === source.destination))
         throw new CairnApiError("notFound", t("cli.backup.no_destination"));
-      const raw = fixturePlan(state, args, scenario.newMac === true, t, `restore-${calls.length}`);
+      const raw = fixturePlan(state, args, scenario.newMac === true, t, `restore-${calls.length}`, restoreUnlocked);
       // Volume « workspaces » créé depuis l'écran : plus de cible absente.
       const plan =
         volumeCreated && raw.details

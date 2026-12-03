@@ -142,9 +142,19 @@ l'ancien script `scripts/backup.sh` (`manifest/system.txt`, `home/`, `workspaces
 ```bash
 cairn restore --check                                   # outils de l'inventaire présents / manquants, rien n'est modifié
 cairn restore --destination nas                         # simulation de la dernière version de ce Mac
+cairn restore --destination nas --list                  # sauvegardes de tous les Mac de la destination, avec leur état
+cairn restore --destination nas --machine MacBook-Pro   # restaurer sur ce Mac la sauvegarde d'un autre Mac
 cairn restore --from /Volumes/Disque/mac-backup --parts home,ai --apply
 cairn restore --target workspaces=~/workspaces --apply  # restaurer un dossier ailleurs (chemins Claude Code réécrits)
 ```
+
+Une destination liste les sauvegardes de toutes les machines qui y ont sauvegardé, en clair ou dans leur image
+`cairn-<machine>.sparsebundle` (attachée en lecture seule, rien n'est créé ni écrit). Chaque version est terminée,
+partielle (sauvegarde limitée à certaines parties) ou inachevée (`.incomplete-*`, interrompue : restaurable après un
+avertissement). Une image dont le mot de passe n'est pas dans le Trousseau de ce Mac est « verrouillée » : la section
+« Restauration » affiche un champ pour la déverrouiller, avec l'option de ranger le mot de passe dans le Trousseau ;
+`cairn restore --machine <nom>` le demande sans écho. Une image occupée par une sauvegarde en cours sur un autre Mac
+se réessaie plus tard. Sur un Mac neuf, le mot de passe du partage SMB est demandé de la même façon.
 
 Les fichiers remplacés sont gardés avec le suffixe `.pre-restore` ; `~/.ssh` est remis en 700 et les clés privées et
 fichiers d'authentification en 600. Les outils sont réinstallés dans l'ordre Homebrew, mise, npm, uv, pipx, cargo ; ceux

@@ -662,7 +662,7 @@
   "ai.credentials.confirm": "Include credentials in an unencrypted backup?",
   "ai.credentials.include": "Include anyway",
   "ai.excluded": "Never copied: {1}…",
-  "cli.restore.help": "Usage: cairn restore [--from DIR | --destination ID] [--version V] [--parts tools,home,ai,folders]\n                     [--target NAME=PATH] [--tool ID] [--replace-databases] [--apply] [--yes] [--check]\n\nRestores a Cairn version or a backup made by scripts/backup.sh. SIMULATION by default: nothing is written without --apply.\nReplaced files are kept with the .pre-restore suffix. --check only verifies the tools of the inventory.",
+  "cli.restore.help": "Usage: cairn restore [--from DIR | --destination ID] [--list] [--machine NAME] [--version V]\n                     [--parts tools,home,ai,folders] [--target NAME=PATH] [--tool ID] [--replace-databases]\n                     [--apply] [--yes] [--check]\n\nRestores a Cairn version or a backup made by scripts/backup.sh. SIMULATION by default: nothing is written without --apply.\n--list shows the backups of every Mac on the destination, with their state (complete, partial, interrupted, locked).\n--machine restores the latest version of another Mac; its disk image password is asked if needed.\nReplaced files are kept with the .pre-restore suffix. --check only verifies the tools of the inventory.",
   "cli.restore.no_version": "No version found on this destination.",
   "cli.restore.unknown_format": "Not a Cairn version nor a backup.sh backup: {1}",
   "cli.restore.source": "Backup {1} of {2} — {3} ({4})",

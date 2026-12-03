@@ -4,7 +4,16 @@
 // Lecture seule : rien n'est écrit, ni sur la destination ni ailleurs.
 import os from "node:os";
 import path from "node:path";
-import { isPartial, listVersions, MANIFEST_FILE, versionsDir } from "../backup/versions.ts";
+import {
+  dateOfVersion,
+  INCOMPLETE_PREFIX,
+  isPartial,
+  listIncomplete,
+  listVersions,
+  MANIFEST_FILE,
+  readManifest,
+  versionsDir,
+} from "../backup/versions.ts";
 import { parseISODate } from "../dates.ts";
 import { readdir, readFile, stat } from "../fs-promises.ts";
 
@@ -145,7 +154,51 @@ async function openLegacy(dir: string, text: string): Promise<RestoreSource> {
   };
 }
 
-/** Reconnaît une version Cairn (`manifest.json`) ou une sauvegarde héritée ; `null` sinon. */
+async function subdirs(dir: string): Promise<string[]> {
+  try {
+    const out: string[] = [];
+    for (const n of (await readdir(dir)).sort(byCodePoint)) {
+      if (!n.startsWith(".") && (await stat(path.join(dir, n))).isDirectory()) out.push(n);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Version inachevée (`.incomplete-…`, sans manifest) : les parties sont celles présentes sur le disque ; machine,
+ * architecture et emplacements d'origine viennent du manifest de la dernière version terminée de la même machine, à
+ * défaut l'architecture est inconnue et un dossier a pour origine `~/<nom>` (modifiable avant de restaurer).
+ */
+async function openIncomplete(dir: string): Promise<RestoreSource> {
+  const versions = path.dirname(dir);
+  const last = (await listVersions(versions)).at(-1);
+  const ref = last === undefined ? null : await readManifest(path.join(versions, last));
+  const parts = stringParts(ref?.parts);
+  const origin = (target: string) => parts.find((p) => p.target === target)?.source;
+  const folders: RestoreFolder[] = (await subdirs(path.join(dir, "folders"))).map((name) => ({
+    name,
+    originalPath: origin(`folders/${name}`) ?? path.join(os.homedir(), name),
+    dir: path.join(dir, "folders", name),
+  }));
+  const home = path.join(dir, "home");
+  const tools = path.join(dir, "tools");
+  return {
+    kind: "cairn",
+    root: dir,
+    date: versionDate(path.basename(dir)),
+    machine: path.basename(path.dirname(versions)),
+    arch: typeof ref?.arch === "string" ? ref.arch : "",
+    folders,
+    home: (await exists(home)) ? home : null,
+    aiTools: await subdirs(path.join(dir, "ai")),
+    toolsDir: (await exists(tools)) ? tools : null,
+    originalHome: parts.find((p) => p.kind === "home")?.source ?? null,
+  };
+}
+
+/** Reconnaît une version Cairn (`manifest.json`), une version inachevée ou une sauvegarde héritée ; `null` sinon. */
 export async function openRestoreSource(dir: string): Promise<RestoreSource | null> {
   const manifest = await readText(path.join(dir, MANIFEST_FILE));
   if (manifest !== null) {
@@ -156,19 +209,39 @@ export async function openRestoreSource(dir: string): Promise<RestoreSource | nu
       // manifest illisible : peut-être une sauvegarde héritée
     }
   }
+  if (path.basename(dir).startsWith(INCOMPLETE_PREFIX) && versionDate(path.basename(dir)) !== null) {
+    return openIncomplete(dir);
+  }
   const system = await readText(path.join(dir, "manifest/system.txt"));
   return system === null ? null : openLegacy(dir, system);
 }
 
+/**
+ * État d'une version : terminée, partielle (`--only`, `--tool`) ou inachevée (`.incomplete-…`, sauvegarde interrompue
+ * jamais finalisée : restaurable seulement après un avertissement).
+ */
+export type VersionStatus = "complete" | "partial" | "incomplete";
+
 /** Version d'une destination montée. */
 export interface RestoreVersion {
   machine: string;
+  /** Nom du dossier (`yyyy-MM-ddTHHmmss`, ou `.incomplete-yyyy-MM-ddTHHmmss`). */
   version: string;
   path: string;
-  partial: boolean;
+  status: VersionStatus;
+  /** Image qui la porte (`cairn-<machine>.sparsebundle`), `null` en clair. */
+  image?: string | null;
 }
 
-/** Versions terminées de toutes les machines (`cairn/<machine>/versions/*`), triées par machine puis par nom. */
+/** Date d'une version d'après son nom, inachevée comprise. */
+export function versionDate(name: string): Date | null {
+  return dateOfVersion(name.startsWith(INCOMPLETE_PREFIX) ? name.slice(INCOMPLETE_PREFIX.length) : name);
+}
+
+/**
+ * Versions de toutes les machines (`cairn/<machine>/versions/*`), terminées et inachevées, triées par machine puis par
+ * nom. Les copies de travail d'une reprise (`.cairn-resume/`) restent dans leur version inachevée, jamais listées.
+ */
 export async function versionsOnDestination(root: string): Promise<RestoreVersion[]> {
   let machines: string[];
   try {
@@ -182,26 +255,37 @@ export async function versionsOnDestination(root: string): Promise<RestoreVersio
     const dir = versionsDir(root, machine);
     for (const version of await listVersions(dir)) {
       const p = path.join(dir, version);
-      out.push({ machine, version, path: p, partial: await isPartial(p) });
+      out.push({ machine, version, path: p, status: (await isPartial(p)) ? "partial" : "complete" });
+    }
+    for (const version of await listIncomplete(dir)) {
+      if (versionDate(version) === null) continue;
+      out.push({ machine, version, path: path.join(dir, version), status: "incomplete" });
     }
   }
   return out;
 }
 
-/** La plus récente par nom (horodatage triable), pas la dernière de la liste, triée par machine (46a9475). */
+/** La plus récente par date (pas la dernière de la liste, triée par machine, 46a9475). */
 function newest(list: readonly RestoreVersion[]): RestoreVersion | undefined {
   let best: RestoreVersion | undefined;
-  for (const v of list) if (best === undefined || v.version > best.version) best = v;
+  for (const v of list) {
+    if (best === undefined || (versionDate(v.version)?.getTime() ?? 0) > (versionDate(best.version)?.getTime() ?? 0))
+      best = v;
+  }
   return best;
 }
 
 /**
  * Version proposée par défaut : la plus récente version complète de ce Mac, sinon la plus récente complète de toutes
- * les machines, sinon la plus récente (partielle). `null` sans aucune version.
+ * les machines, sinon la plus récente partielle, sinon la plus récente inachevée. `null` sans aucune version.
  */
 export function defaultVersion(all: readonly RestoreVersion[], machine: string): string | null {
-  const complete = all.filter((v) => !v.partial);
-  return (newest(complete.filter((v) => v.machine === machine)) ?? newest(complete) ?? newest(all))?.path ?? null;
+  const complete = all.filter((v) => v.status === "complete");
+  const finished = all.filter((v) => v.status !== "incomplete");
+  return (
+    (newest(complete.filter((v) => v.machine === machine)) ?? newest(complete) ?? newest(finished) ?? newest(all))
+      ?.path ?? null
+  );
 }
 
 /**

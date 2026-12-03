@@ -1,7 +1,8 @@
 // Restauration depuis l'interface (écran Restauration) : plan, simulation, puis application confirmée par le main.
 // Port de l'écran Restauration de la 0.8.0 au-dessus de `src/core/restore` (mêmes règles que `cairn restore`) :
-// - la destination est ouverte sans rien créer ; sur un Mac neuf, les mots de passe du partage et de l'image sont
-//   demandés à l'interface (`needsPassword`), utilisés pour cette restauration seulement, jamais enregistrés ;
+// - la destination est ouverte sans rien créer, avec toutes ses machines (`RestoreCatalog`) : sur un Mac neuf, le mot de
+//   passe du partage est demandé (`needsPassword`), chaque image verrouillée se déverrouille depuis la liste ; un mot
+//   de passe saisi n'est rangé dans le Trousseau que si l'utilisateur le demande et qu'il a ouvert l'image ;
 // - `planRestore` ne copie rien : il liste les versions, ouvre la version choisie, calcule les tailles et lance la
 //   simulation (`simulate`) ; `applyRestore` exige un plan simulé, demande confirmation, puis tourne en tâche de fond
 //   (verrou `restore`) avec sa progression dans `restore.progress` ;
@@ -10,13 +11,12 @@
 import { randomUUID } from "node:crypto";
 import { BUNDLED_PROFILES, displayName } from "../core/ai/profiles.ts";
 import { keychainSecrets } from "../core/backup/secrets.ts";
-import { DestinationSession } from "../core/backup/session.ts";
+import type { SessionDependencies } from "../core/backup/session.ts";
 import { ProviderError } from "../core/backup/types.ts";
-import { dateOfVersion } from "../core/backup/versions.ts";
 import { systemRunner } from "../core/inventory/collector.ts";
 import { t } from "../core/l10n.ts";
 import { OperationLockError } from "../core/lock.ts";
-import { openForRestore, type PasswordKind } from "../core/restore/destination.ts";
+import { RestoreCatalog } from "../core/restore/catalog.ts";
 import {
   defaultPlan,
   folderTarget,
@@ -30,8 +30,10 @@ import {
   type RestoreSource as CoreSource,
   chooseVersion,
   currentArch,
+  defaultVersion,
   openRestoreSource,
   type RestoreVersion,
+  versionDate,
   versionsOnDestination,
 } from "../core/restore/source.ts";
 import {
@@ -56,17 +58,12 @@ const ALL_PARTS: readonly RestorePart[] = ["tools", "home", "ai", "folders"];
 /** Plans gardés (le dernier compte ; les précédents restent valides le temps d'un aller-retour de l'interface). */
 const MAX_PLANS = 4;
 
-/** Demande d'un mot de passe pendant l'ouverture : interrompt `openForRestore` pour le demander à l'interface. */
-class PasswordNeeded extends Error {
-  constructor(readonly kind: PasswordKind) {
-    super(`password needed: ${kind}`);
-  }
-}
-
 interface OpenedSource {
   /** `destination:<id>` ou `folder:<chemin>`. */
   key: string;
-  session: DestinationSession | null;
+  /** Catalogue de la destination (toutes les machines, images ouvertes en lecture seule), `null` pour un dossier. */
+  catalog: RestoreCatalog | null;
+  /** Versions d'un dossier racine de destination (sans catalogue). */
   versions: RestoreVersion[];
   /** Dossier ouvert directement (version ou sauvegarde héritée), sans liste de versions. */
   direct: string | null;
@@ -84,6 +81,33 @@ function sourceKey(source: RestorePlanArgs["source"]): string {
     : `folder:${source.path}`;
 }
 
+/**
+ * Versions et images de la vue : ce Mac d'abord, puis par machine ; les versions de la plus récente à la plus ancienne.
+ * Jamais de mot de passe ni de chemin de montage.
+ */
+function listView(
+  all: readonly RestoreVersion[],
+  catalog: RestoreCatalog | null,
+  machine: string,
+): Pick<RestorePlanView, "versions" | "images"> {
+  const order = (m: string) => (m === machine ? "" : `1${m}`);
+  const time = (v: RestoreVersion) => versionDate(v.version)?.getTime() ?? 0;
+  const versions = [...all]
+    .sort((a, b) => order(a.machine).localeCompare(order(b.machine)) || time(b) - time(a))
+    .map((v) => ({
+      name: v.version,
+      machine: v.machine,
+      date: versionDate(v.version)?.getTime() ?? null,
+      status: v.status,
+      image: v.image ?? null,
+      thisMac: v.machine === machine,
+    }));
+  const images = (catalog?.imageList() ?? [])
+    .sort((a, b) => order(a.machine).localeCompare(order(b.machine)))
+    .map((i) => ({ ...i, thisMac: i.machine === machine }));
+  return { versions, images };
+}
+
 export class RestoreController {
   private opened: OpenedSource | null = null;
   private readonly plans = new Map<string, StoredPlan>();
@@ -93,7 +117,11 @@ export class RestoreController {
   private ok: boolean | null = null;
   private error: string | null = null;
 
-  constructor(private readonly host: Host) {}
+  constructor(
+    private readonly host: Host,
+    /** Trousseau et hdiutil (tests : faux) ; le Trousseau du Mac par défaut. */
+    private readonly deps: Pick<SessionDependencies, "secrets" | "hdiutil"> = { secrets: keychainSecrets },
+  ) {}
 
   view(): RestoreView {
     return {
@@ -110,51 +138,63 @@ export class RestoreController {
   async close(): Promise<void> {
     const opened = this.opened;
     this.opened = null;
-    await opened?.session?.close().catch(() => {});
+    await opened?.catalog?.close().catch(() => {});
   }
 
   // MARK: Plan
 
-  /** Ouvre la source (versions de la destination, ou dossier) ; réutilise la session tant que la source ne change pas. */
-  private async open(args: RestorePlanArgs): Promise<OpenedSource | PasswordKind> {
+  /**
+   * Ouvre la source (catalogue de la destination, ou dossier) ; réutilise le catalogue tant que la source ne change pas,
+   * en déverrouillant les images dont un mot de passe vient d'être saisi et en rouvrant celles à réessayer. Renvoie
+   * `"share"` quand le mot de passe du partage manque.
+   */
+  private async open(args: RestorePlanArgs): Promise<OpenedSource | "share"> {
     const key = sourceKey(args.source);
-    if (this.opened?.key === key) return this.opened;
+    if (this.opened?.key === key) {
+      await this.unlock(this.opened, args);
+      return this.opened;
+    }
     if (this.running) throw new ApiError("busy", t("cli.busy"));
     await this.close();
     if (args.source.kind === "folder") {
       const dir = args.source.path;
       // Une version (ou une sauvegarde héritée) ouverte directement, sinon la racine d'une destination.
       if (await openRestoreSource(dir)) {
-        this.opened = { key, session: null, versions: [], direct: dir };
+        this.opened = { key, catalog: null, versions: [], direct: dir };
       } else {
-        this.opened = { key, session: null, versions: await versionsOnDestination(dir), direct: null };
+        this.opened = { key, catalog: null, versions: await versionsOnDestination(dir), direct: null };
       }
       return this.opened;
     }
     const id = args.source.destination;
     const d = this.host.config().destinations.find((x) => x.id === id);
     if (!d) throw new ApiError("notFound", t("cli.backup.no_destination"));
-    const machine = await this.host.machine();
-    const session = new DestinationSession(d, { secrets: keychainSecrets, machine });
-    if (args.sharePassword !== undefined) session.sharePassword = args.sharePassword;
-    if (args.imagePassword !== undefined) session.imagePassword = args.imagePassword;
+    const catalog = new RestoreCatalog(d, { ...this.deps, machine: await this.host.machine() });
+    if (args.sharePassword !== undefined) catalog.sharePassword = args.sharePassword;
     try {
-      const opened = await openForRestore(
-        session,
-        async (kind) => {
-          // Mot de passe déjà saisi et refusé, ou pas encore saisi : l'interface le demande.
-          throw new PasswordNeeded(kind);
-        },
-        args.source.image,
-      );
-      if (!opened) throw new PasswordNeeded("share");
-      this.opened = { key, session, versions: opened.versions, direct: null };
-      return this.opened;
+      await catalog.open(args.imagePasswords ?? {});
+      const opened: OpenedSource = { key, catalog, versions: [], direct: null };
+      await this.unlock(opened, args);
+      this.opened = opened;
+      return opened;
     } catch (error) {
-      await session.close().catch(() => {});
-      if (error instanceof PasswordNeeded) return error.kind;
+      await catalog.close().catch(() => {});
+      if (error instanceof ProviderError && error.reason === "missingPassword") return "share";
       if (error instanceof ProviderError) throw new ApiError("failed", error.message);
       throw error;
+    }
+  }
+
+  /** Mots de passe saisis (enregistrés si demandé, après ouverture réussie) et images à réessayer. */
+  private async unlock(opened: OpenedSource, args: RestorePlanArgs): Promise<void> {
+    const catalog = opened.catalog;
+    if (!catalog) return;
+    const save = new Set(args.saveImagePasswords ?? []);
+    for (const [name, pw] of Object.entries(args.imagePasswords ?? {})) {
+      if (catalog.imageList().some((i) => i.name === name)) await catalog.unlock(name, pw, save.has(name));
+    }
+    for (const name of args.retryImages ?? []) {
+      if (catalog.imageList().some((i) => i.name === name && i.access !== "open")) await catalog.unlock(name, null);
     }
   }
 
@@ -166,6 +206,8 @@ export class RestoreController {
       source: args.source,
       needsPassword: null,
       versions: [],
+      images: [],
+      needsIncompleteConfirmation: false,
       version: null,
       versionMachine: null,
       details: null,
@@ -180,29 +222,35 @@ export class RestoreController {
     if (typeof opened === "string") return this.remember({ ...empty, needsPassword: opened }, null);
 
     const machine = await this.host.machine();
-    const versions = opened.versions.map((v) => ({
-      name: v.version,
-      machine: v.machine,
-      date: dateOfVersion(v.version)?.getTime() ?? null,
-      partial: v.partial,
-      thisMac: v.machine === machine,
-    }));
+    const all = opened.catalog ? opened.catalog.versions() : opened.versions;
+    const listed = { ...empty, ...listView(all, opened.catalog, machine) };
     let dir: string;
     let version: string | null = null;
     let versionMachine: string | null = null;
+    let chosen: RestoreVersion | undefined;
     if (opened.direct !== null) {
       dir = opened.direct;
     } else {
-      const choice = chooseVersion(opened.versions, machine, args.version, args.versionMachine);
+      // « Restaurer cette sauvegarde » (fiche destination) : la machine de cette image d'abord.
+      const fromImage = args.source.kind === "destination" ? args.source.image : undefined;
+      const preferred = fromImage === undefined ? [] : all.filter((v) => v.image === fromImage);
+      const choice =
+        args.version === undefined && preferred.length > 0
+          ? { path: defaultVersion(preferred, machine) ?? "" }
+          : chooseVersion(all, machine, args.version, args.versionMachine);
       if ("error" in choice) {
         if (choice.error === "unknownVersion")
           throw new ApiError("notFound", t("cli.verify.unknown_version", args.version ?? ""));
-        return this.remember({ ...empty, versions }, null);
+        return this.remember(listed, null);
       }
       dir = choice.path;
-      const chosen = opened.versions.find((v) => v.path === dir);
+      chosen = all.find((v) => v.path === dir);
       version = chosen?.version ?? null;
       versionMachine = chosen?.machine ?? null;
+    }
+    // Version inachevée : avertissement à accepter avant d'en montrer le contenu et le récapitulatif.
+    if (chosen?.status === "incomplete" && !args.acceptIncomplete) {
+      return this.remember({ ...listed, version, versionMachine, needsIncompleteConfirmation: true }, null);
     }
     const source = await openRestoreSource(dir);
     if (!source) throw new ApiError("failed", t("cli.restore.unknown_format", dir));
@@ -259,8 +307,7 @@ export class RestoreController {
       tools: source.toolsDir !== null,
     };
     const view: RestorePlanView = {
-      ...empty,
-      versions,
+      ...listed,
       version,
       versionMachine,
       details,

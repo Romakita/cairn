@@ -20,6 +20,8 @@ const absolutePath = text(MAX_PATH).refine((s) => s.startsWith("/") || s.startsW
 });
 
 const password = z.string().min(1).max(1024).optional();
+/** Image d'une machine sur une destination (`cairn-<machine>.sparsebundle`), jamais un chemin. */
+const imageName = z.string().regex(/^cairn-[^/]{1,240}\.sparsebundle$/);
 /** Jeton de `prepareConfirmation` (UUID). */
 const confirmation = z
   .string()
@@ -276,7 +278,10 @@ export const ARG_SCHEMAS = {
     tools: z.array(id).max(100).optional(),
     replaceDatabases: z.boolean().optional(),
     simulate: z.boolean().optional(),
-    imagePassword: password,
+    acceptIncomplete: z.boolean().optional(),
+    imagePasswords: z.record(imageName, z.string().min(1).max(1024)).optional(),
+    saveImagePasswords: z.array(imageName).max(100).optional(),
+    retryImages: z.array(imageName).max(100).optional(),
     sharePassword: password,
   }),
   applyRestore: z.strictObject({ planId: id, confirmation }),

@@ -1,13 +1,15 @@
-// `cairn restore [--from DIR | --destination ID] [--version V] [--parts a,b] [--target NOM=CHEMIN]… [--tool ID]…
-// [--replace-databases] [--check] [--apply] [--yes] [--json]` (port de `CLI.restore`).
+// `cairn restore [--from DIR | --destination ID] [--list] [--machine M] [--version V] [--parts a,b]
+// [--target NOM=CHEMIN]… [--tool ID]… [--replace-databases] [--check] [--apply] [--yes] [--json]` (port de `CLI.restore`).
 // SIMULATION par défaut : rien n'est écrit sans `--apply`, qui demande confirmation (sauf `--yes`) ; le verrou
-// `restore` est pris par `RestoreService`. La destination est ouverte sans rien créer ; sur un Mac neuf, les mots de
-// passe du partage et de l'image sont demandés sans écho. Les étapes administrateur (Homebrew) s'ouvrent dans
+// `restore` est pris par `RestoreService`. La destination est ouverte sans rien créer, avec toutes ses machines
+// (`RestoreCatalog`, `--list` les affiche) ; sur un Mac neuf, le mot de passe du partage, puis celui de l'image de la
+// machine à restaurer, sont demandés sans écho. Les étapes administrateur (Homebrew) s'ouvrent dans
 // Terminal ; un outil IA ouvert doit être quitté avant que ses données soient restaurées.
 
 import { displayName } from "../../core/ai/profiles.ts";
 import { keychainSecrets } from "../../core/backup/secrets.ts";
-import { DestinationSession } from "../../core/backup/session.ts";
+import type { SessionDependencies } from "../../core/backup/session.ts";
+import { ProviderError } from "../../core/backup/types.ts";
 import { isoDate } from "../../core/dates.ts";
 import { Fmt } from "../../core/format.ts";
 import { systemRunner } from "../../core/inventory/collector.ts";
@@ -16,7 +18,7 @@ import { t } from "../../core/l10n.ts";
 import { OperationLockError } from "../../core/lock.ts";
 import { machineName } from "../../core/machine.ts";
 import { expandTilde } from "../../core/paths.ts";
-import { openForRestore } from "../../core/restore/destination.ts";
+import { RestoreCatalog } from "../../core/restore/catalog.ts";
 import {
   defaultPlan,
   folderTargets,
@@ -30,6 +32,8 @@ import {
   currentArch,
   openRestoreSource,
   type RestoreSource,
+  type RestoreVersion,
+  versionDate,
 } from "../../core/restore/source.ts";
 import { targetIsMissing, terminalAdminWaiter } from "../../core/restore/system.ts";
 import { confirm as askConfirmation, askPassword as askHidden } from "../prompt.ts";
@@ -39,6 +43,10 @@ interface Options {
   from?: string;
   destinationId?: string;
   version?: string;
+  /** Machine de la version (`--machine`). */
+  machine?: string;
+  /** Liste les sauvegardes de la destination, sans rien restaurer. */
+  list: boolean;
   parts?: Set<string>;
   targets: Record<string, string>;
   tools: string[];
@@ -54,6 +62,7 @@ function parse(args: readonly string[], unknown: (option: string) => void): Opti
   const o: Options = {
     targets: {},
     tools: [],
+    list: false,
     apply: false,
     yes: false,
     check: false,
@@ -80,6 +89,15 @@ function parse(args: readonly string[], unknown: (option: string) => void): Opti
         const v = value();
         if (v === undefined) return null;
         o.destinationId = v;
+        break;
+      }
+      case "--list":
+        o.list = true;
+        break;
+      case "--machine": {
+        const v = value();
+        if (v === undefined) return null;
+        o.machine = v;
         break;
       }
       case "--version": {
@@ -138,7 +156,7 @@ export async function restore({ args, store, io, context }: CommandEnv): Promise
   const ask = context.askPassword ?? askHidden;
 
   // Source : dossier donné, ou version d'une destination configurée.
-  let session: DestinationSession | null = null;
+  let catalog: RestoreCatalog | null = null;
   try {
     let sourceDir: string;
     if (o.from !== undefined) {
@@ -150,22 +168,15 @@ export async function restore({ args, store, io, context }: CommandEnv): Promise
         io.err(t("cli.backup.no_destination"));
         return Exit.usage;
       }
-      const overrides = context.backup ?? {};
+      const overrides: Partial<SessionDependencies> = context.backup ?? {};
       const machine = overrides.machine ?? (await machineName());
-      session = new DestinationSession(d, { ...overrides, secrets: overrides.secrets ?? keychainSecrets, machine });
-      let opened: Awaited<ReturnType<typeof openForRestore>>;
-      try {
-        // Mac neuf : le Trousseau est vide, les mots de passe sont demandés.
-        opened = await openForRestore(session, (kind) =>
-          ask(kind === "share" ? t("cli.restore.share_password", d.url ?? d.id) : t("cli.restore.image_password")),
-        );
-      } catch (error) {
-        io.err(errorText(error));
-        return Exit.failure;
-      }
-      if (!opened) return Exit.failure;
+      catalog = new RestoreCatalog(d, { ...overrides, secrets: overrides.secrets ?? keychainSecrets, machine });
+      const opened = await openCatalog(catalog, o, machine, (prompt) => ask(prompt), d.url ?? d.id, io);
+      if (opened !== null) return opened;
+      if (o.list) return listCatalog(catalog, machine, o.json, io);
+      const all = catalog.versions().filter((v) => o.machine === undefined || v.machine === o.machine);
       // Version demandée absente : erreur d'usage, jamais de repli silencieux sur une autre version.
-      const choice = chooseVersion(opened.versions, machine, o.version);
+      const choice = chooseVersion(all, machine, o.version, o.machine);
       if ("error" in choice) {
         if (choice.error === "unknownVersion") {
           io.err(t("cli.verify.unknown_version", o.version ?? ""));
@@ -175,6 +186,7 @@ export async function restore({ args, store, io, context }: CommandEnv): Promise
         return Exit.failure;
       }
       sourceDir = choice.path;
+      if (all.find((v) => v.path === sourceDir)?.status === "incomplete") io.err(t("cli.restore.incomplete_warning"));
     }
     const source = await openRestoreSource(sourceDir);
     if (!source) {
@@ -183,8 +195,91 @@ export async function restore({ args, store, io, context }: CommandEnv): Promise
     }
     return await restoreFrom(source, o, { store, io, context, args });
   } finally {
-    await session?.close().catch(() => {});
+    await catalog?.close().catch(() => {});
   }
+}
+
+/**
+ * Ouvre le catalogue : mot de passe du partage demandé une fois s'il manque, puis celui de l'image verrouillée de la
+ * machine à restaurer (`--machine`, sinon quand aucune version n'est lisible : Mac neuf). Renvoie un code de sortie
+ * en cas d'échec, `null` si tout est ouvert. `--list` ne demande que le partage.
+ */
+async function openCatalog(
+  catalog: RestoreCatalog,
+  o: Options,
+  machine: string,
+  ask: (prompt: string) => Promise<string | null>,
+  where: string,
+  io: CommandEnv["io"],
+): Promise<ExitCode | null> {
+  for (let shareAsked = false; ; ) {
+    try {
+      await catalog.open();
+      break;
+    } catch (error) {
+      if (error instanceof ProviderError && error.reason === "missingPassword" && !shareAsked) {
+        shareAsked = true;
+        const pw = await ask(t("cli.restore.share_password", where));
+        if (pw === null) return Exit.failure;
+        catalog.sharePassword = pw;
+        continue;
+      }
+      io.err(errorText(error));
+      return Exit.failure;
+    }
+  }
+  if (o.list) return null;
+  const locked = catalog
+    .imageList()
+    .filter((i) => i.access === "locked" || i.access === "wrongPassword")
+    .filter((i) =>
+      o.machine !== undefined ? i.machine === o.machine : catalog.versions().length === 0 || i.machine === machine,
+    );
+  for (const image of locked) {
+    const pw = await ask(t("cli.restore.image_password_of", image.machine));
+    if (pw === null) return Exit.failure;
+    const access = await catalog.unlock(image.name, pw);
+    if (access !== "open") {
+      io.err(catalog.imageList().find((i) => i.name === image.name)?.error ?? t("cli.restore.image_locked"));
+      return Exit.failure;
+    }
+  }
+  return null;
+}
+
+/** `--list` : une ligne par version (machine, version, état) et par image fermée (verrouillée, occupée…). */
+function listCatalog(catalog: RestoreCatalog, machine: string, json: boolean, io: CommandEnv["io"]): ExitCode {
+  const order = (m: string) => (m === machine ? "" : `1${m}`);
+  const time = (v: RestoreVersion) => versionDate(v.version)?.getTime() ?? 0;
+  const versions = [...catalog.versions()].sort(
+    (a, b) => order(a.machine).localeCompare(order(b.machine)) || time(b) - time(a),
+  );
+  const closed = catalog.imageList().filter((i) => i.access !== "open");
+  if (json) {
+    printJSON(
+      {
+        versions: versions.map((v) => ({
+          machine: v.machine,
+          version: v.version,
+          status: v.status,
+          image: v.image ?? null,
+        })),
+        images: catalog.imageList().map((i) => ({ machine: i.machine, image: i.name, access: i.access })),
+      },
+      io,
+    );
+    return Exit.ok;
+  }
+  if (versions.length === 0 && closed.length === 0) {
+    io.out(t("cli.restore.no_version"));
+    return Exit.ok;
+  }
+  for (const v of versions) {
+    const date = versionDate(v.version);
+    io.out(`${pad(v.machine, 24)} ${pad(date ? isoDate(date) : v.version, 22)} ${t(`cli.restore.status.${v.status}`)}`);
+  }
+  for (const i of closed) io.out(`${pad(i.machine, 24)} ${pad("—", 22)} ${t(`cli.restore.access.${i.access}`)}`);
+  return Exit.ok;
 }
 
 async function restoreFrom(source: RestoreSource, o: Options, env: CommandEnv): Promise<ExitCode> {

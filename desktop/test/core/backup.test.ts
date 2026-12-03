@@ -78,9 +78,10 @@ describe("backup", () => {
     expect(attachFailure("hdiutil: attach failed - Ressources temporairement indisponibles", p).reason).toBe(
       "imageBusy",
     );
-    const other = attachFailure("hdiutil: attach failed - Authentication error\n", p);
+    expect(attachFailure("hdiutil: attach failed - Authentication error\n", p).reason).toBe("wrongImagePassword");
+    const other = attachFailure("hdiutil: attach failed - no mountable file systems\n", p);
     expect(other.reason).toBe("image");
-    expect(other.subject).toBe("hdiutil: attach failed - Authentication error");
+    expect(other.subject).toBe("hdiutil: attach failed - no mountable file systems");
   });
 
   test("exclusions_follow_gitignore_and_markers", async () => {

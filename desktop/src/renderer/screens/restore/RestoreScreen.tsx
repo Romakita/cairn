@@ -10,6 +10,7 @@ import {
   FolderOpen,
   HardDrive,
   History,
+  Lock,
   RotateCcw,
   Server,
   TriangleAlert,
@@ -21,13 +22,16 @@ import { t } from "../../../core/l10n.ts";
 import type { RestoreStep } from "../../../core/restore/service.ts";
 import type {
   NavigationRequest,
+  RestoreImageView,
   RestorePart,
   RestorePlanArgs,
   RestorePlanView,
   RestoreSource,
+  RestoreVersionView,
 } from "../../../shared/contract.ts";
 import { confirmedCall } from "../../api/confirm.ts";
 import { useApi, useSnapshot } from "../../api/hooks.ts";
+import { Badge } from "../../ui/Badge.tsx";
 import { Banner } from "../../ui/Banner.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Card } from "../../ui/Card.tsx";
@@ -72,6 +76,34 @@ function partLabel(part: string, plan: RestorePlanView | null): string {
   if (part.startsWith("tool:")) return part.slice(5);
   return part;
 }
+
+/** Une machine de la destination : ses versions lisibles et son image (`null` en clair). */
+interface MachineGroup {
+  machine: string;
+  thisMac: boolean;
+  image: RestoreImageView | null;
+  versions: RestoreVersionView[];
+}
+
+/** Machines de la destination, ce Mac d'abord (ordre du main), versions de la plus récente à la plus ancienne. */
+function machineGroups(plan: RestorePlanView): MachineGroup[] {
+  const groups = new Map<string, MachineGroup>();
+  const group = (machine: string, thisMac: boolean) => {
+    let g = groups.get(machine);
+    if (!g) {
+      g = { machine, thisMac, image: null, versions: [] };
+      groups.set(machine, g);
+    }
+    return g;
+  };
+  for (const v of plan.versions) group(v.machine, v.thisMac).versions.push(v);
+  for (const i of plan.images) group(i.machine, i.thisMac).image = i;
+  return [...groups.values()].sort((a, b) =>
+    a.thisMac !== b.thisMac ? (a.thisMac ? -1 : 1) : a.machine.localeCompare(b.machine),
+  );
+}
+
+const ACCESS_TONE = { locked: "warning", wrongPassword: "danger", busy: "info", failed: "danger" } as const;
 
 function StepRow({ step, plan }: { step: RestoreStep; plan: RestorePlanView | null }) {
   const manual = step.manual !== undefined;
@@ -119,12 +151,20 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
   const [step, setStep] = useState(0);
   const [reached, setReached] = useState(0);
   const [source, setSource] = useState<RestoreSource | null>(null);
-  const [passwords, setPasswords] = useState<{ share?: string; image?: string }>({});
+  const [passwords, setPasswords] = useState<{ share?: string }>({});
   const [typed, setTyped] = useState("");
+  // Mot de passe saisi et case « Enregistrer dans le Trousseau », par image verrouillée.
+  const [imageTyped, setImageTyped] = useState<Record<string, string>>({});
+  const [saveImage, setSaveImage] = useState<Record<string, boolean>>({});
+  const [unlocking, setUnlocking] = useState<string | null>(null);
+  // Version inachevée choisie en connaissance de cause (avertissement accepté).
+  const [acceptIncomplete, setAcceptIncomplete] = useState(false);
   const [plan, setPlan] = useState<RestorePlanView | null>(null);
   // Nom et machine : deux machines peuvent avoir une version du même nom.
   const [version, setVersion] = useState<{ name: string; machine: string } | undefined>(undefined);
-  const versionArgs = version ? { version: version.name, versionMachine: version.machine } : {};
+  const versionArgs = version
+    ? { version: version.name, versionMachine: version.machine, ...(acceptIncomplete ? { acceptIncomplete } : {}) }
+    : {};
   const [parts, setParts] = useState<Set<RestorePart>>(() => new Set<RestorePart>(["tools", "home", "ai"]));
   const [folders, setFolders] = useState<string[]>([]);
   const [targets, setTargets] = useState<Record<string, string>>({});
@@ -147,7 +187,6 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
       const p = await api.planRestore({
         ...args,
         ...(passwords.share ? { sharePassword: passwords.share } : {}),
-        ...(passwords.image ? { imagePassword: passwords.image } : {}),
         ...(simulate ? { simulate: true } : {}),
       });
       setPlan(p);
@@ -163,10 +202,11 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
   const chooseSource = async (src: RestoreSource) => {
     setSource(src);
     setVersion(undefined);
+    setAcceptIncomplete(false);
     setPlan(null);
     const p = await call({ source: src });
     if (!p || p.needsPassword) return;
-    goTo(p.versions.length > 0 ? 1 : 2);
+    goTo(p.versions.length > 0 || p.images.length > 0 ? 1 : 2);
   };
 
   // Arrivée depuis « Restaurer cette sauvegarde » : destination et image présélectionnées, ouvertes une fois par demande.
@@ -211,10 +251,9 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
       const p = await api.planRestore({
         source,
         ...(next.share ? { sharePassword: next.share } : {}),
-        ...(next.image ? { imagePassword: next.image } : {}),
       });
       setPlan(p);
-      if (!p.needsPassword) goTo(p.versions.length > 0 ? 1 : 2);
+      if (!p.needsPassword) goTo(p.versions.length > 0 || p.images.length > 0 ? 1 : 2);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -225,8 +264,35 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
   const chooseVersion = async (name: string, machine: string) => {
     if (!source) return;
     setVersion({ name, machine });
+    setAcceptIncomplete(false);
     const p = await call({ source, version: name, versionMachine: machine });
-    if (p) goTo(2);
+    if (p && !p.needsIncompleteConfirmation) goTo(2);
+  };
+
+  /** Version inachevée : avertissement accepté, son contenu s'ouvre. */
+  const continueIncomplete = async () => {
+    if (!source || !version) return;
+    setAcceptIncomplete(true);
+    const p = await call({ source, version: version.name, versionMachine: version.machine, acceptIncomplete: true });
+    if (p?.details) goTo(2);
+  };
+
+  /** Déverrouille une image (mot de passe saisi), ou la rouvre (`null` : occupée ou en erreur, « Réessayer »). */
+  const openImage = async (name: string, password: string | null) => {
+    if (!source) return;
+    setUnlocking(name);
+    try {
+      await call({
+        source,
+        ...versionArgs,
+        ...(password === null
+          ? { retryImages: [name] }
+          : { imagePasswords: { [name]: password }, ...(saveImage[name] ? { saveImagePasswords: [name] } : {}) }),
+      });
+      setImageTyped((m) => ({ ...m, [name]: "" }));
+    } finally {
+      setUnlocking(null);
+    }
   };
 
   const simulate = async () => {
@@ -425,34 +491,114 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
     </div>
   );
 
+  const versionStatus = (v: RestoreVersionView) =>
+    v.status === "partial"
+      ? t("restore.version.partial")
+      : v.status === "incomplete"
+        ? t("restore.ui.version.incomplete")
+        : null;
+
+  const machineCard = (g: MachineGroup) => {
+    const image = g.image;
+    const access = image?.access ?? "open";
+    const name = image?.name ?? "";
+    const pw = imageTyped[name] ?? "";
+    return (
+      <Card key={g.machine} flush label={g.machine}>
+        <div className={styles.machineHead}>
+          <span className={styles.cardTitle}>
+            {g.thisMac ? `${g.machine} · ${t("restore.ui.this_mac")}` : g.machine}
+          </span>
+          {access !== "open" && <Badge tone={ACCESS_TONE[access]}>{t(`restore.ui.access.${access}`)}</Badge>}
+        </div>
+        {access === "open" &&
+          (g.versions.length === 0 ? (
+            <p className={styles.machineNote}>{t("cli.restore.no_version")}</p>
+          ) : (
+            <ul className={styles.versions}>
+              {g.versions.map((v) => (
+                <li
+                  key={`${v.machine}/${v.name}`}
+                  data-chosen={(v.name === plan?.version && v.machine === plan?.versionMachine) || undefined}
+                >
+                  <FolderRow
+                    name={[formatDate(v.date), versionStatus(v)].filter(Boolean).join(" · ")}
+                    icon={History}
+                    onOpen={() => void chooseVersion(v.name, v.machine)}
+                  />
+                </li>
+              ))}
+            </ul>
+          ))}
+        {(access === "locked" || access === "wrongPassword") && (
+          <div className={styles.machineBody}>
+            <span className={styles.hint}>
+              {access === "wrongPassword" ? t("restore.ui.image.wrong") : t("restore.ui.image.locked", g.machine)}
+            </span>
+            <div className={styles.inline}>
+              <PasswordField
+                value={pw}
+                onChange={(v) => setImageTyped((m) => ({ ...m, [name]: v }))}
+                label={t("restore.ui.image.password", g.machine)}
+                showLabel={t("restore.ui.show_password")}
+                hideLabel={t("restore.ui.hide_password")}
+                onSubmit={() => pw !== "" && void openImage(name, pw)}
+              />
+              <Button
+                variant="primary"
+                icon={Lock}
+                loading={unlocking === name}
+                disabledReason={pw === "" ? t("restore.ui.password_empty") : undefined}
+                onClick={() => void openImage(name, pw)}
+              >
+                {t("restore.ui.image.unlock")}
+              </Button>
+            </div>
+            <Checkbox checked={saveImage[name] ?? false} onChange={(v) => setSaveImage((m) => ({ ...m, [name]: v }))}>
+              {t("restore.ui.image.save")}
+            </Checkbox>
+          </div>
+        )}
+        {(access === "busy" || access === "failed") && (
+          <div className={styles.machineBody}>
+            <span className={styles.hint}>
+              {access === "busy" ? t("restore.ui.image.busy") : (image?.error ?? t("restore.ui.access.failed"))}
+            </span>
+            <div>
+              <Button
+                variant="outline"
+                icon={RotateCcw}
+                loading={unlocking === name}
+                onClick={() => void openImage(name, null)}
+              >
+                {t("restore.ui.image.retry")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Card>
+    );
+  };
+
   const versionStep = (
     <div className={styles.section}>
-      {plan && plan.versions.length === 0 && <p className={styles.lead}>{t("cli.restore.no_version")}</p>}
-      {plan && plan.versions.length > 0 && (
-        <Card flush label={t("restore.step.version.heading")}>
-          <ul className={styles.versions}>
-            {[...plan.versions]
-              .sort((a, b) => (b.date ?? 0) - (a.date ?? 0))
-              .map((v) => {
-                const label = [
-                  formatDate(v.date),
-                  v.thisMac ? t("restore.ui.this_mac") : v.machine,
-                  v.partial ? t("restore.version.partial") : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
-                return (
-                  <li
-                    key={`${v.machine}/${v.name}`}
-                    data-chosen={(v.name === plan.version && v.machine === plan.versionMachine) || undefined}
-                  >
-                    <FolderRow name={label} icon={History} onOpen={() => void chooseVersion(v.name, v.machine)} />
-                  </li>
-                );
-              })}
-          </ul>
-        </Card>
+      {plan && plan.versions.length === 0 && plan.images.length === 0 && (
+        <p className={styles.lead}>{t("cli.restore.no_version")}</p>
       )}
+      {plan?.needsIncompleteConfirmation && version && (
+        <Banner
+          tone="warning"
+          icon={TriangleAlert}
+          action={
+            <Button variant="outline" loading={busy} onClick={() => void continueIncomplete()}>
+              {t("restore.ui.incomplete.continue")}
+            </Button>
+          }
+        >
+          {t("restore.ui.incomplete.warning")}
+        </Banner>
+      )}
+      {plan && machineGroups(plan).map(machineCard)}
     </div>
   );
 
@@ -674,7 +820,7 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
                 variant="primary"
                 icon={ArrowRight}
                 disabledReason={canContinue[current]}
-                onClick={() => goTo(current === "source" && plan?.versions.length ? 1 : 2)}
+                onClick={() => goTo(current === "source" && (plan?.versions.length || plan?.images.length) ? 1 : 2)}
               >
                 {t("action.continue")}
               </Button>
