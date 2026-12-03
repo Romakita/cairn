@@ -38,3 +38,28 @@
   gap: var(--space-3);
   margin-top: var(--space-5);
 }
+
+/* Opération en cours : titre, grand anneau d'activité, détail (comme l'analyse du stockage). */
+.busy {
+  gap: var(--space-5);
+}
+
+.busyTitle {
+  margin: 0 0 var(--space-3);
+  font: var(--text-sidebar-title);
+  color: var(--color-text);
+}
+
+.percent {
+  font: var(--text-ring);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.busy .text {
+  font-variant-numeric: tabular-nums;
+}
+
+.busy .actions {
+  margin-top: var(--space-3);
+}

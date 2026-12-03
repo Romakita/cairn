@@ -14,6 +14,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Card } from "../../ui/Card.tsx";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { MiddleText } from "../../ui/MiddleText.tsx";
+import { OrbitRing } from "../../ui/OrbitRing.tsx";
 import { PageHeader } from "../../ui/PageHeader.tsx";
 import { PillPicker } from "../../ui/PillPicker.tsx";
 import type { MenuEntry } from "../../ui/PopupMenu.tsx";
@@ -558,6 +559,7 @@ function GitContent({ request, snapshot }: ScreenProps & { snapshot: AppSnapshot
     body = (
       <EmptyState
         busy
+        progress={progress?.total ? progress.done / progress.total : undefined}
         heading={progress?.total ? t("git.live.progress", progress.done, progress.total) : t("git.live.discovering")}
       >
         {t("git.simulation_default")}
@@ -595,6 +597,7 @@ function GitContent({ request, snapshot }: ScreenProps & { snapshot: AppSnapshot
       {header}
       {git.running && git.reports.length > 0 && progress && (
         <div className={styles.progress}>
+          <OrbitRing size={22} stroke={3} />
           <span className={styles.progressBar}>
             <ProgressBar
               label={t("git.analyzing")}
