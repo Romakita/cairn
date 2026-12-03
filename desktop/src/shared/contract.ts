@@ -581,10 +581,34 @@ export interface RestorePlanArgs {
   replaceDatabases?: boolean;
   /** Tailles par partie et simulation complète (rien n'est écrit) : récapitulatif avant « Restaurer ». */
   simulate?: boolean;
-  /** Mots de passe saisis pour cette restauration (Mac neuf) : jamais renvoyés ni enregistrés. */
-  imagePassword?: string;
+  /** Version inachevée choisie en connaissance de cause (avertissement accepté). */
+  acceptIncomplete?: boolean;
+  /**
+   * Mots de passe saisis pour cette restauration, par image (`cairn-<machine>.sparsebundle`) : jamais renvoyés, rangés
+   * dans le Trousseau seulement pour les images de `saveImagePasswords` et s'ils ont ouvert l'image.
+   */
+  imagePasswords?: Record<string, string>;
+  saveImagePasswords?: string[];
+  /** Images à rouvrir (occupée ou en erreur : « Réessayer »). */
+  retryImages?: string[];
   sharePassword?: string;
 }
+
+/** Accès à l'image d'une machine : versions lues, mot de passe inconnu ou refusé, tenue par une sauvegarde, erreur. */
+export type RestoreImageAccess = "open" | "locked" | "wrongPassword" | "busy" | "failed";
+
+/** Image d'une machine sur la destination. */
+export interface RestoreImageView {
+  name: string;
+  machine: string;
+  thisMac: boolean;
+  access: RestoreImageAccess;
+  /** Message d'erreur (occupée, mot de passe incorrect, autre). */
+  error: string | null;
+}
+
+/** Terminée, partielle (`--only`, `--tool`) ou inachevée (sauvegarde interrompue). */
+export type RestoreVersionStatus = "complete" | "partial" | "incomplete";
 
 /** Version trouvée sur une destination (toutes les machines). */
 export interface RestoreVersionView {
@@ -592,7 +616,9 @@ export interface RestoreVersionView {
   machine: string;
   /** Date de la version (ms), d'après son nom. */
   date: number | null;
-  partial: boolean;
+  status: RestoreVersionStatus;
+  /** Image qui la porte, `null` en clair. */
+  image: string | null;
   /** Version de ce Mac. */
   thisMac: boolean;
 }
@@ -629,9 +655,16 @@ export interface RestorePlanView {
   planId: string;
   source: RestoreSource;
   /** Mot de passe à saisir pour ouvrir la destination (Mac neuf) ; le reste du plan est alors vide. */
-  needsPassword: "share" | "image" | null;
-  /** Versions de la destination (vide pour une version ouverte directement depuis un dossier). */
+  needsPassword: "share" | null;
+  /**
+   * Versions lisibles de la destination, toutes machines, ce Mac d'abord puis par machine, de la plus récente à la plus
+   * ancienne (vide pour une version ouverte directement depuis un dossier).
+   */
   versions: RestoreVersionView[];
+  /** Images de la destination, ce Mac d'abord : une machine verrouillée ou occupée n'a pas encore de versions. */
+  images: RestoreImageView[];
+  /** La version retenue est inachevée : avertissement à accepter (`acceptIncomplete`) avant le récapitulatif. */
+  needsIncompleteConfirmation: boolean;
   /** Version retenue (nom), `null` pour un dossier ou sans version. */
   version: string | null;
   /** Machine de la version retenue, `null` pour un dossier ou sans version. */

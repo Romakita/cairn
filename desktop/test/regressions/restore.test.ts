@@ -4,10 +4,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { MemorySecrets } from "../../src/core/backup/secrets.ts";
-import { DestinationSession } from "../../src/core/backup/session.ts";
 import { ProviderError } from "../../src/core/backup/types.ts";
 import { destination } from "../../src/core/config.ts";
 import { OperationLock, OperationLockError } from "../../src/core/lock.ts";
+import { RestoreCatalog } from "../../src/core/restore/catalog.ts";
 import {
   chooseVersion,
   commandProbe,
@@ -17,7 +17,6 @@ import {
   emptyReport,
   folderTarget,
   HOMEBREW_INSTALL,
-  openForRestore,
   openRestoreSource,
   partOfWhole,
   QUIT_POLL_MS,
@@ -34,6 +33,7 @@ import {
   waitUntilQuit,
 } from "../../src/core/restore/index.ts";
 import { withTempDir } from "../helpers/backup-env.ts";
+import { fakeImages } from "../helpers/backup-fakes.ts";
 import { nativeAvailable } from "../helpers/native.ts";
 import {
   cltRunner,
@@ -56,7 +56,7 @@ const v = (machine: string, version: string, partial = false): RestoreVersion =>
   machine,
   version,
   path: `/d/${machine}/${version}`,
-  partial,
+  status: partial ? "partial" : "complete",
 });
 
 describe("restore regressions", () => {
@@ -136,54 +136,38 @@ describe("restore regressions", () => {
   test("3692993_restore_never_creates_a_destination", async () => {
     await withTempDir(async (dir) => {
       const dest = path.join(dir, "absent");
-      const session = new DestinationSession(destination("d", "local", { path: dest, encrypted: false }), {
+      const catalog = new RestoreCatalog(destination("d", "local", { path: dest, encrypted: false }), {
         secrets: new MemorySecrets(),
         machine: "m",
       });
-      const error = await openForRestore(session, async () => null).catch((e: unknown) => e);
+      const error = await catalog.open().catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ProviderError);
       expect((error as ProviderError).reason).toBe("notCreated");
       expect(existsSync(dest)).toBe(false);
+      await catalog.close();
     });
   });
 
   test("3692993_passwords_are_asked_on_a_new_mac", async () => {
-    // Mac neuf : Trousseau vide, le partage puis l'image demandent leur mot de passe, une fois chacun.
-    const asked: string[] = [];
-    const calls: string[] = [];
-    const pw: { share: string | null; image: string | null } = { share: null, image: null };
-    const fake = {
-      set sharePassword(p: string | null) {
-        pw.share = p;
-      },
-      get imagePassword() {
-        return pw.image;
-      },
-      set imagePassword(p: string | null) {
-        pw.image = p;
-      },
-      async open(create: boolean) {
-        calls.push(`open:${create}`);
-        if (pw.share === null) throw ProviderError.missingPassword("nas");
-        if (pw.image === null) throw ProviderError.missingImagePassword("/m/cairn-old.sparsebundle");
-        return "/nonexistent-cairn-root";
-      },
-      async close() {
-        calls.push("close");
-      },
-    } as unknown as DestinationSession;
-    const opened = await openForRestore(fake, async (kind) => {
-      asked.push(kind);
-      return `${kind}-pw`;
+    // Mac neuf : Trousseau vide, l'image de l'ancien Mac est verrouillée (jamais créée ni réécrite), puis ouverte avec
+    // le mot de passe saisi.
+    await withTempDir(async (dir) => {
+      const dest = path.join(dir, "dest");
+      const old = path.join(dest, "cairn-old.sparsebundle", "cairn", "old", "versions", "2026-11-01T120000");
+      mkdirSync(path.join(old, "home"), { recursive: true });
+      const { runner, calls } = fakeImages({ "cairn-old.sparsebundle": { password: "image-pw" } });
+      const catalog = new RestoreCatalog(destination("d", "local", { path: dest, encrypted: true }), {
+        secrets: new MemorySecrets(),
+        machine: "new",
+        hdiutil: runner,
+      });
+      await catalog.open();
+      expect(catalog.imageList().map((i) => i.access)).toEqual(["locked"]);
+      expect(await catalog.unlock("cairn-old.sparsebundle", "image-pw")).toBe("open");
+      expect(catalog.versions().map((v) => v.machine)).toEqual(["old"]);
+      expect(calls.some((c) => c[0] === "create")).toBe(false);
+      await catalog.close();
     });
-    expect(asked).toEqual(["share", "image"]);
-    expect(calls).toEqual(["open:false", "open:false", "close", "open:false"]); // jamais de création
-    expect(opened).toEqual({ root: "/nonexistent-cairn-root", versions: [] });
-    expect(pw).toEqual({ share: "share-pw", image: "image-pw" });
-    // Abandon de la saisie : rien n'est ouvert.
-    pw.share = null;
-    pw.image = null;
-    expect(await openForRestore(fake, async () => null)).toBeNull();
   });
 
   test.skipIf(!native)("3692993_legacy_home_leaves_ai_folders_to_the_merge", async () => {

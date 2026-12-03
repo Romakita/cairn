@@ -252,7 +252,7 @@ describe("restore", () => {
       machine: m,
       version: name,
       path: `/d/${m}/${name}`,
-      partial,
+      status: partial ? "partial" : "complete",
     });
     // Trié par machine (comme `versionsOnDestination`) : la dernière n'est pas la plus récente.
     const all = [v("Alpha", "2026-11-01T120000"), v("Zulu", "2025-01-01T120000")];
@@ -431,7 +431,7 @@ describe("restore", () => {
         const machine = await machineName();
         const opened = await versionsOnDestination(dest);
         expect(opened.map((v) => v.machine)).toEqual([machine]);
-        expect(opened[0]!.partial).toBe(true); // --only : version partielle, mais seule version
+        expect(opened[0]!.status).toBe("partial"); // --only : version partielle, mais seule version
         const source = await open(defaultVersion(opened, machine)!);
         expect(source.kind).toBe("cairn");
         expect(source.folders.map((f) => [f.name, f.originalPath])).toEqual([["src", src]]);

@@ -64,10 +64,45 @@ function isBusy(output: string): boolean {
   );
 }
 
-/** Erreur d'un `hdiutil attach` raté. EAGAIN : le verrou de l'image est tenu par un autre processus. */
+/** Mot de passe refusé par hdiutil (« Authentication error »), en anglais ou en français. */
+function isWrongPassword(output: string): boolean {
+  return /Authentication error|Erreur d['’]authentification/i.test(output);
+}
+
+/**
+ * Erreur d'un `hdiutil attach` raté. EAGAIN : le verrou de l'image est tenu par un autre processus (une sauvegarde en
+ * cours, ici ou sur un autre Mac). « Authentication error » : mot de passe incorrect.
+ */
 export function attachFailure(output: string, imagePath: string): ProviderError {
   if (isBusy(output)) return ProviderError.imageBusy(imagePath);
+  if (isWrongPassword(output)) return ProviderError.wrongImagePassword(imagePath);
   return ProviderError.image(output.trim());
+}
+
+/** Point de montage d'une image déjà attachée sur ce Mac, d'après `hdiutil info -plist` (`null` sinon). */
+export async function attachedMountPoint(hdiutil: HdiutilRunner, imagePath: string): Promise<string | null> {
+  const r = await hdiutil(["info", "-plist"]);
+  if (r.code !== 0) return null;
+  const start = r.output.indexOf("<?xml");
+  try {
+    const conv = await run(PLUTIL, ["-convert", "json", "-o", "-", "-"], {
+      stdin: start >= 0 ? r.output.slice(start) : r.output,
+      stderr: "ignore",
+    });
+    if (conv.code !== 0) return null;
+    const info = JSON.parse(conv.stdout) as {
+      images?: Array<{ "image-path"?: unknown; "system-entities"?: Array<{ "mount-point"?: unknown }> }>;
+    };
+    const wanted = path.resolve(imagePath);
+    for (const image of info.images ?? []) {
+      if (typeof image["image-path"] !== "string" || path.resolve(image["image-path"]) !== wanted) continue;
+      const mp = (image["system-entities"] ?? []).map((e) => e["mount-point"]).find((m) => typeof m === "string");
+      if (typeof mp === "string") return mp;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -198,9 +233,32 @@ export class SparseImage {
     return pw;
   }
 
-  /** Monte l'image (invisible dans le Finder) et renvoie son point de montage. */
-  async attach(provided?: string | null): Promise<string> {
+  /** Image déjà attachée par un autre (sauvegarde en cours sur ce Mac) : réutilisée, jamais détachée ici. */
+  private borrowed = false;
+
+  /** Point de montage réutilisé plutôt qu'attaché par cette instance (voir `attachForReading`). */
+  get reused(): boolean {
+    return this.borrowed;
+  }
+
+  /**
+   * Restauration : réutilise l'image si elle est déjà attachée sur ce Mac (sauvegarde en cours ici, jamais détachée
+   * par `detach`), sinon l'attache en lecture seule.
+   */
+  async attachForReading(provided?: string | null): Promise<string> {
+    const mp = await attachedMountPoint(this.hdiutil, this.path);
+    if (mp) {
+      this.mountPoint = mp;
+      this.borrowed = true;
+      return mp;
+    }
+    return this.attach(provided, true);
+  }
+
+  /** Monte l'image (invisible dans le Finder), en lecture seule si demandé, et renvoie son point de montage. */
+  async attach(provided?: string | null, readonly = false): Promise<string> {
     const args = ["attach", "-nobrowse", "-noautoopen", "-plist", this.path];
+    if (readonly) args.splice(1, 0, "-readonly");
     let pw: string | null = null;
     if (this.encrypted) {
       pw = provided ?? (await this.password());
@@ -217,6 +275,11 @@ export class SparseImage {
   async detach(): Promise<void> {
     const mp = this.mountPoint;
     if (!mp) return;
+    if (this.borrowed) {
+      this.mountPoint = null;
+      this.borrowed = false;
+      return;
+    }
     if ((await this.hdiutil(["detach", mp])).code !== 0) await this.hdiutil(["detach", "-force", mp]);
     this.mountPoint = null;
   }

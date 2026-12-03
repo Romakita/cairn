@@ -34,17 +34,28 @@ async function open(scenario = "normal"): Promise<Page> {
 
 const screen = (page: Page) => page.getByTestId("screen-restore");
 
-test("Mac neuf : mot de passe de l'image, version de l'ancien Mac, simulation puis restauration", async () => {
+test("Mac neuf : image verrouillée déverrouillée sur place, version inachevée, simulation puis restauration", async () => {
   const page = await open("restore");
   await expect(page.getByRole("heading", { name: "Where is the backup?" })).toBeVisible();
   await page.getByRole("button", { name: "nas.local" }).click();
+  // Toutes les machines de la destination : l'ancien Mac (verrouillé) et un Mac occupé par une sauvegarde.
+  await expect(page.getByRole("heading", { name: "Which version?" })).toBeVisible();
+  await expect(page.getByText("Locked", { exact: true })).toBeVisible();
+  await expect(page.getByText("In use", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   const unlock = page.getByRole("button", { name: "Unlock" });
   await expect(unlock).toHaveAttribute("aria-disabled", "true");
-  await page.getByRole("textbox", { name: "Disk image password" }).fill("secret");
+  const password = page.getByRole("textbox", { name: /Password of the disk image of MacBook-Pro-2019/ });
+  await password.fill("faux");
   await unlock.click();
-  await expect(page.getByRole("heading", { name: "Which version?" })).toBeVisible();
+  await expect(page.getByText("Incorrect password", { exact: true })).toBeVisible();
+  await password.fill("secret");
+  await unlock.click();
+  // Déverrouillée : ses versions avec leur état ; l'inachevée demande une confirmation.
   await expect(page.getByText("MacBook-Pro-2019").first()).toBeVisible();
-  await page.getByRole("button", { name: /Nov 8, 2026/ }).click();
+  await page.getByRole("button", { name: /incomplete/ }).click();
+  await expect(page.getByText(/interrupted and never finished/)).toBeVisible();
+  await page.getByRole("button", { name: "Restore it anyway" }).click();
   await expect(page.getByRole("heading", { name: "What do you want to restore?" })).toBeVisible();
   await page.getByRole("checkbox", { name: "workspaces" }).click();
   await expect(page.getByText("/Volumes/workspaces does not exist on this Mac.")).toBeVisible();

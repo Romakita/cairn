@@ -264,15 +264,32 @@ describe("contract", () => {
   test("API d'exemple : restauration sur un Mac neuf, simulée puis appliquée", async () => {
     const api = fixture("restore");
     const source = { kind: "destination" as const, destination: "nas" };
-    // Mac neuf : le mot de passe de l'image est demandé avant toute version.
-    expect((await api.planRestore({ source })).needsPassword).toBe("image");
-    const opened = await api.planRestore({ source, imagePassword: "secret" });
+    // Mac neuf : l'image de l'ancien Mac est verrouillée, celle d'un autre Mac occupée ; aucune version encore.
+    const locked = await api.planRestore({ source });
+    expect(locked.needsPassword).toBeNull();
+    expect(locked.images.map((i) => [i.machine, i.access])).toEqual([
+      ["MacBook-Pro-2019", "locked"],
+      ["Mac-mini-atelier", "busy"],
+    ]);
+    expect(locked.versions).toEqual([]);
+    const image = "cairn-MacBook-Pro-2019.sparsebundle";
+    const wrong = await api.planRestore({ source, imagePasswords: { [image]: "faux" } });
+    expect(wrong.images[0]?.access).toBe("wrongPassword");
+    const opened = await api.planRestore({ source, imagePasswords: { [image]: "secret" } });
+    expect(opened.images[0]?.access).toBe("open");
     expect(opened.versions.every((v) => !v.thisMac)).toBe(true);
+    expect(opened.versions[0]?.status).toBe("incomplete"); // la plus récente : sauvegarde interrompue
+    expect(opened.versions.find((v) => v.name === opened.version)?.status).toBe("complete"); // jamais par défaut
+    // Version inachevée : avertissement à accepter avant le contenu.
+    const incomplete = await api.planRestore({ source, version: opened.versions[0]?.name });
+    expect(incomplete.needsIncompleteConfirmation).toBe(true);
+    expect(incomplete.details).toBeNull();
+    const accepted = await api.planRestore({ source, version: opened.versions[0]?.name, acceptIncomplete: true });
+    expect(accepted.details).not.toBeNull();
     expect(opened.details?.archMatches).toBe(false);
     await expect(api.applyRestore({ planId: opened.planId })).rejects.toMatchObject({ code: "notFound" });
     const plan = await api.planRestore({
       source,
-      imagePassword: "secret",
       version: opened.version ?? undefined,
       parts: ["tools", "home", "ai", "folders"],
       folders: ["Documents"],

@@ -77,6 +77,7 @@ export type ProviderErrorReason =
   | "mountFailed"
   | "image"
   | "imageBusy"
+  | "wrongImagePassword"
   | "notCreated";
 
 /**
@@ -119,6 +120,8 @@ export class ProviderError extends Error {
         return t("destination.error.image", subject);
       case "imageBusy":
         return t("destination.error.image_busy", path.basename(subject));
+      case "wrongImagePassword":
+        return t("destination.error.image_password_wrong", path.basename(subject));
     }
   }
 
@@ -139,6 +142,9 @@ export class ProviderError extends Error {
   }
   static imageBusy(imagePath: string): ProviderError {
     return new ProviderError("imageBusy", imagePath);
+  }
+  static wrongImagePassword(imagePath: string): ProviderError {
+    return new ProviderError("wrongImagePassword", imagePath);
   }
   static notCreated(destination: string): ProviderError {
     return new ProviderError("notCreated", destination);

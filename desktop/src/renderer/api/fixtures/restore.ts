@@ -23,12 +23,34 @@ function versionName(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
 }
 
-/** Versions de la destination : celles de ce Mac (historique), ou celles de l'ancien Mac sur un Mac neuf. */
-export function fixtureVersions(state: AppSnapshot, destination: string, newMac: boolean): RestoreVersionView[] {
+/** Images de l'ancien Mac et d'un Mac de l'atelier (sauvegarde en cours sur lui : image occupée), Mac neuf seulement. */
+export const OLD_IMAGE = `cairn-${OLD_MAC}.sparsebundle`;
+export const BUSY_IMAGE = "cairn-Mac-mini-atelier.sparsebundle";
+/** Mot de passe de l'image de l'ancien Mac dans l'API d'exemple. */
+export const OLD_IMAGE_PASSWORD = "secret";
+
+/**
+ * Versions de la destination : celles de ce Mac (historique), ou celles de l'ancien Mac sur un Mac neuf, une fois son
+ * image déverrouillée (la plus récente est inachevée : sauvegarde interrompue).
+ */
+export function fixtureVersions(
+  state: AppSnapshot,
+  destination: string,
+  newMac: boolean,
+  oldUnlocked = true,
+): RestoreVersionView[] {
   if (newMac) {
+    if (!oldUnlocked) return [];
     return [0, 1, 2, 3, 9, 16].map((days, i) => {
       const date = daysAgo(days + 1, 2);
-      return { name: versionName(date), machine: OLD_MAC, date: date.getTime(), partial: i === 2, thisMac: false };
+      return {
+        name: i === 0 ? `.incomplete-${versionName(date)}` : versionName(date),
+        machine: OLD_MAC,
+        date: date.getTime(),
+        status: i === 0 ? "incomplete" : i === 2 ? "partial" : "complete",
+        image: OLD_IMAGE,
+        thisMac: false,
+      };
     });
   }
   const d = state.destinations.find((x) => x.id === destination);
@@ -36,9 +58,41 @@ export function fixtureVersions(state: AppSnapshot, destination: string, newMac:
     name: v.name,
     machine: THIS_MAC,
     date: v.date,
-    partial: v.partial,
+    status: v.partial ? "partial" : "complete",
+    image: null,
     thisMac: true,
   }));
+}
+
+/**
+ * Images d'un Mac neuf : celle de l'ancien Mac (verrouillée tant que `unlocked` ne la contient pas ; un mot de passe
+ * saisi l'ouvre ou la marque incorrecte) et une image occupée. `unlocked` garde les images ouvertes, comme le main.
+ */
+export function fixtureImages(
+  args: RestorePlanArgs,
+  unlocked: Set<string>,
+  t: (key: string, ...args: Array<string | number>) => string,
+): RestorePlanView["images"] {
+  const typed = args.imagePasswords?.[OLD_IMAGE];
+  if (typed === OLD_IMAGE_PASSWORD) unlocked.add(OLD_IMAGE);
+  const open = unlocked.has(OLD_IMAGE);
+  const wrong = !open && typed !== undefined;
+  return [
+    {
+      name: OLD_IMAGE,
+      machine: OLD_MAC,
+      thisMac: false,
+      access: open ? "open" : wrong ? "wrongPassword" : "locked",
+      error: wrong ? t("destination.error.image_password_wrong", OLD_IMAGE) : null,
+    },
+    {
+      name: BUSY_IMAGE,
+      machine: "Mac-mini-atelier",
+      thisMac: false,
+      access: "busy",
+      error: t("destination.error.image_busy", BUSY_IMAGE),
+    },
+  ];
 }
 
 const SIZES: Record<string, number> = {
@@ -98,8 +152,8 @@ function toolSteps(t: (key: string, ...args: Array<string | number>) => string):
 export type FixturePlan = RestorePlanView;
 
 /**
- * Plan de l'API d'exemple. Mac neuf : le Trousseau n'a pas le mot de passe de l'image, demandé une fois
- * (`needsPassword: "image"`), puis les versions de l'ancien Mac.
+ * Plan de l'API d'exemple. Mac neuf : le Trousseau n'a pas le mot de passe de l'image de l'ancien Mac, verrouillée
+ * jusqu'à la saisie de son mot de passe (`OLD_IMAGE_PASSWORD`) ; une version inachevée demande une confirmation.
  */
 export function fixturePlan(
   state: AppSnapshot,
@@ -107,12 +161,15 @@ export function fixturePlan(
   newMac: boolean,
   t: (key: string, ...args: Array<string | number>) => string,
   planId: string,
+  unlocked: Set<string> = new Set(),
 ): RestorePlanView {
   const empty: RestorePlanView = {
     planId,
     source: args.source,
     needsPassword: null,
     versions: [],
+    images: [],
+    needsIncompleteConfirmation: false,
     version: null,
     versionMachine: null,
     details: null,
@@ -124,13 +181,27 @@ export function fixturePlan(
     warnings: [],
     simulated: false,
   };
-  if (args.source.kind === "destination" && newMac && !args.imagePassword) return { ...empty, needsPassword: "image" };
-  const versions = args.source.kind === "destination" ? fixtureVersions(state, args.source.destination, newMac) : [];
+  const images = args.source.kind === "destination" && newMac ? fixtureImages(args, unlocked, t) : [];
+  const versions =
+    args.source.kind === "destination"
+      ? fixtureVersions(state, args.source.destination, newMac, unlocked.has(OLD_IMAGE))
+      : [];
+  const complete = versions.filter((v) => v.status === "complete");
   const chosen =
     args.version !== undefined
       ? versions.find((v) => v.name === args.version && (!args.versionMachine || v.machine === args.versionMachine))
-      : (versions.find((v) => !v.partial && v.thisMac) ?? versions.find((v) => !v.partial) ?? versions[0]);
-  if (args.source.kind === "destination" && !chosen) return { ...empty, versions };
+      : (complete.find((v) => v.thisMac) ?? complete[0] ?? versions[0]);
+  if (args.source.kind === "destination" && !chosen) return { ...empty, versions, images };
+  if (chosen?.status === "incomplete" && !args.acceptIncomplete) {
+    return {
+      ...empty,
+      versions,
+      images,
+      version: chosen.name,
+      versionMachine: chosen.machine,
+      needsIncompleteConfirmation: true,
+    };
+  }
   const info = details(newMac, args.targets ?? {});
   info.date = chosen?.date ?? daysAgo(1).getTime();
   const want = (p: RestorePart) => (args.parts ?? ["tools", "home"]).includes(p);
@@ -145,6 +216,7 @@ export function fixturePlan(
   const view: RestorePlanView = {
     ...empty,
     versions,
+    images,
     version: chosen?.name ?? null,
     versionMachine: chosen?.machine ?? null,
     details: info,

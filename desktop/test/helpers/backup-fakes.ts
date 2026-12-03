@@ -79,3 +79,52 @@ exec /usr/bin/rsync "$@"
     },
   };
 }
+
+/** Image simulée par `fakeImages` : chiffrée avec ce mot de passe, tenue ailleurs (`busy`), déjà attachée ici. */
+export interface FakeImage {
+  password?: string;
+  busy?: boolean;
+  /** Déjà attachée sur ce Mac (sauvegarde en cours ici) : `hdiutil info` la montre sur ce point de montage. */
+  attachedAt?: string;
+}
+
+/**
+ * hdiutil simulé pour plusieurs images : `<base>/cairn-<m>.sparsebundle` est un dossier dont le contenu sert de volume
+ * (`attach` renvoie ce dossier comme point de montage). Mot de passe vérifié, EAGAIN pour une image `busy`.
+ */
+export function fakeImages(images: Record<string, FakeImage>): { runner: HdiutilRunner; calls: string[][] } {
+  const calls: string[][] = [];
+  const seen = new Map<string, string>();
+  const of = (p: string) => images[path.basename(p)] ?? {};
+  const plist = (body: string) => `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0">${body}</plist>`;
+  const entities = (mp: string) =>
+    `<key>system-entities</key><array><dict><key>mount-point</key><string>${mp}</string></dict></array>`;
+  const runner: HdiutilRunner = async (args, stdin) => {
+    calls.push([...args]);
+    const target = args.at(-1) ?? "";
+    switch (args[0]) {
+      case "isencrypted":
+        seen.set(path.basename(target), target);
+        return { code: 0, output: `encrypted: ${of(target).password ? "YES" : "NO"}` };
+      case "info": {
+        const attached = Object.entries(images)
+          .filter(([, i]) => i.attachedAt)
+          .map(
+            ([n, i]) =>
+              `<dict><key>image-path</key><string>${seen.get(n) ?? `/n/${n}`}</string>${entities(i.attachedAt!)}</dict>`,
+          );
+        return { code: 0, output: plist(`<dict><key>images</key><array>${attached.join("")}</array></dict>`) };
+      }
+      case "attach": {
+        const img = of(target);
+        if (img.busy) return { code: 1, output: "hdiutil: attach failed - Resource temporarily unavailable" };
+        if (img.password && stdin !== img.password)
+          return { code: 1, output: "hdiutil: attach failed - Authentication error" };
+        return { code: 0, output: plist(`<dict>${entities(target)}</dict>`) };
+      }
+      default:
+        return { code: 0, output: "" };
+    }
+  };
+  return { runner, calls };
+}
