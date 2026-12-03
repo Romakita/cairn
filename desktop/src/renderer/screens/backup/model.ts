@@ -146,12 +146,15 @@ export function partLine(c: CopyProgress): string {
 
 /** Ligne « Copie » : dossier n sur N. */
 export function copyRowLabel(c: CopyProgress): string {
+  if (c.restoring) return t("backup.ui.restoring", c.restoring.index, c.restoring.count);
   if (c.folderCount <= 1 && c.folderName === null) return t("backup.worker.copy");
   return t("backup.worker.copy_chunk", c.folderIndex, c.folderCount, c.folderName ?? t("backup.worker.root_files"));
 }
 
 /** Détail de la ligne « Copie » : fichier courant, ou liste en cours depuis N secondes. */
 export function copyRowDetail(c: CopyProgress, now: number): string {
+  if (c.restoring)
+    return t("backup.ui.restoring_detail", Fmt.duration(Math.max(0, (now - (c.listingSince ?? now)) / 1000)));
   if (c.listing) {
     if (c.listingSince === null) return t("backup.ui.listing_short");
     return t("backup.ui.listing", Fmt.duration(Math.max(0, (now - c.listingSince) / 1000)));
