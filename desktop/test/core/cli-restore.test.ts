@@ -100,7 +100,7 @@ describe("cli restore : toutes les machines", () => {
     const parsed = JSON.parse(json.out) as { versions: { machine: string; status: string }[]; images: unknown[] };
     expect(parsed.versions.map((v) => v.status)).toEqual(["partial", "incomplete", "partial"]);
     expect(parsed.images).toEqual([]);
-  });
+  }, 30_000); // vraies sauvegardes rsync : lentes quand toute la suite tourne
 
   test("--machine : version d'un autre Mac, avertissement si elle est inachevée", async () => {
     const s = setup(false);
@@ -119,7 +119,23 @@ describe("cli restore : toutes les machines", () => {
     expect(r.err).toContain("interrupted before the end");
     const unknown = await run(["restore", "--machine", "Mac-Z", "--config", s.cfg], s.context);
     expect(unknown.code).toBe(Exit.failure);
-  });
+  }, 30_000); // vraies sauvegardes rsync : lentes quand toute la suite tourne
+
+  test("--from avec --list ou --machine : refusé avant toute restauration ; --from inachevée : avertissement", async () => {
+    const s = setup(false);
+    await versionOf(s.dest, "Mac-A", "2026-11-01T120000");
+    const from = path.join(versionsDir(s.dest, "Mac-A"), "2026-11-01T120000");
+    for (const extra of [["--list"], ["--machine", "Mac-A"]]) {
+      const r = await run(["restore", "--from", from, ...extra, "--apply", "--yes", "--config", s.cfg], s.context);
+      expect(r.code).toBe(Exit.usage);
+      expect(r.err).toContain("cannot be used with --from");
+      expect(r.out).toBe("");
+    }
+    const incomplete = path.join(versionsDir(s.dest, "Mac-A"), ".incomplete-2026-11-28T123842");
+    mkdirSync(path.join(incomplete, "folders"), { recursive: true });
+    const r = await run(["restore", "--from", incomplete, "--config", s.cfg], s.context);
+    expect(r.err).toContain("interrupted before the end");
+  }, 30_000); // vraies sauvegardes rsync : lentes quand toute la suite tourne
 
   test("image verrouillée : listée sans demander, puis mot de passe faux refusé, bon mot de passe accepté", async () => {
     const s = setup(true, { "cairn-Mac-A.sparsebundle": { password: "pw-a" } });
@@ -142,5 +158,5 @@ describe("cli restore : toutes les machines", () => {
     const good = await run(["restore", "--machine", "Mac-A", "--config", s.cfg], s.context);
     expect(good.code).toBe(Exit.ok);
     expect(good.out).toContain("— Mac-A");
-  });
+  }, 30_000); // vraies sauvegardes rsync : lentes quand toute la suite tourne
 });
