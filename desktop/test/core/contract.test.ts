@@ -264,14 +264,15 @@ describe("contract", () => {
   test("API d'exemple : restauration sur un Mac neuf, simulée puis appliquée", async () => {
     const api = fixture("restore");
     const source = { kind: "destination" as const, destination: "nas" };
-    // Mac neuf : l'image de l'ancien Mac est verrouillée, celle d'un autre Mac occupée ; aucune version encore.
+    // Mac neuf : l'image de l'ancien Mac est verrouillée, celle d'un autre Mac occupée ; seule l'ancienne version en
+    // clair de ce dernier est lisible.
     const locked = await api.planRestore({ source });
     expect(locked.needsPassword).toBeNull();
     expect(locked.images.map((i) => [i.machine, i.access])).toEqual([
       ["MacBook-Pro-2019", "locked"],
       ["Mac-mini-atelier", "busy"],
     ]);
-    expect(locked.versions).toEqual([]);
+    expect(locked.versions.map((v) => [v.machine, v.image])).toEqual([["Mac-mini-atelier", null]]);
     const image = "cairn-MacBook-Pro-2019.sparsebundle";
     const wrong = await api.planRestore({ source, imagePasswords: { [image]: "faux" } });
     expect(wrong.images[0]?.access).toBe("wrongPassword");

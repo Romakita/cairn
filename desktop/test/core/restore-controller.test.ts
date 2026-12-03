@@ -8,7 +8,7 @@ import { destination } from "../../src/core/config.ts";
 import type { Host } from "../../src/main/host.ts";
 import { RestoreController } from "../../src/main/restore.ts";
 import { withTempDir } from "../helpers/backup-env.ts";
-import { fakeImages } from "../helpers/backup-fakes.ts";
+import { type FakeImage, fakeImages } from "../helpers/backup-fakes.ts";
 
 function version(root: string, machine: string, name: string, complete = true): void {
   const dir = path.join(root, "cairn", machine, "versions", name);
@@ -86,6 +86,47 @@ describe("restore-controller", () => {
       const accepted = await c.plan({ source, version: name, versionMachine: "A", acceptIncomplete: true });
       expect(accepted.needsIncompleteConfirmation).toBe(false);
       expect(accepted.details).toMatchObject({ machine: "A", home: true });
+      await c.close();
+    });
+  });
+
+  test("version inachevée choisie directement comme dossier : même avertissement à accepter", async () => {
+    await withTempDir(async (dir) => {
+      const { c } = controller(dir);
+      const source = {
+        kind: "folder" as const,
+        path: path.join(dir, "dest/cairn-A.sparsebundle/cairn/A/versions/.incomplete-2026-11-28T123842"),
+      };
+      const warned = await c.plan({ source });
+      expect(warned.needsIncompleteConfirmation).toBe(true);
+      expect(warned.details).toBeNull();
+      const simulated = await c.plan({ source, simulate: true });
+      expect(simulated.simulated).toBe(false);
+      const accepted = await c.plan({ source, acceptIncomplete: true });
+      expect(accepted.needsIncompleteConfirmation).toBe(false);
+      expect(accepted.details).toMatchObject({ machine: "A", home: true });
+      await c.close();
+    });
+  });
+
+  test("montage emprunté à une sauvegarde de ce Mac, détaché depuis : l'image est rouverte", async () => {
+    await withTempDir(async (dir) => {
+      const dest = path.join(dir, "dest");
+      const mounted = path.join(dir, "Volumes/Cairn");
+      version(mounted, "B", "2026-11-01T120000");
+      version(path.join(dest, "cairn-B.sparsebundle"), "B", "2026-11-01T120000");
+      const images: Record<string, FakeImage> = { "cairn-B.sparsebundle": { attachedAt: mounted } };
+      const { runner, calls } = fakeImages(images);
+      const d = destination("syno", "local", { path: dest, encrypted: true });
+      const host = { config: () => ({ destinations: [d] }), machine: async () => "B", changed: () => {} };
+      const c = new RestoreController(host as unknown as Host, { secrets: new MemorySecrets(), hdiutil: runner });
+      const source = { kind: "destination" as const, destination: "syno" };
+      expect((await c.plan({ source })).details?.path).toStartWith(mounted);
+      images["cairn-B.sparsebundle"]!.attachedAt = undefined; // la sauvegarde a fini et détaché l'image
+      const again = await c.plan({ source, version: "2026-11-01T120000", versionMachine: "B" });
+      expect(again.images[0]?.access).toBe("open");
+      expect(again.details?.path).toStartWith(path.join(dest, "cairn-B.sparsebundle"));
+      expect(calls.find((x) => x[0] === "attach")).toContain("-readonly");
       await c.close();
     });
   });

@@ -43,6 +43,8 @@ test("Mac neuf : image verrouillée déverrouillée sur place, version inachevé
   await expect(page.getByText("Locked", { exact: true })).toBeVisible();
   await expect(page.getByText("In use", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  // Image occupée, mais l'ancienne version en clair de cette machine reste listée et choisissable.
+  await expect(page.getByRole("region", { name: "Mac-mini-atelier" }).getByRole("button")).toHaveCount(2);
   const unlock = page.getByRole("button", { name: "Unlock" });
   await expect(unlock).toHaveAttribute("aria-disabled", "true");
   const password = page.getByRole("textbox", { name: /Password of the disk image of MacBook-Pro-2019/ });

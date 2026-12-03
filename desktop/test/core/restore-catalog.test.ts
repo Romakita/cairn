@@ -144,16 +144,25 @@ describe("restore-catalog", () => {
         parts: [
           { kind: "home", target: "home", source: "/Users/a" },
           { kind: "folder", target: "folders/workspaces", source: "/Volumes/workspaces" },
+          { kind: "folder", target: "folders/.config", source: "/Users/a/.config" },
         ],
       });
       const inc = version(dest, "A", ".incomplete-2026-11-28T123842", null);
       mkdirSync(path.join(inc, "folders/workspaces"), { recursive: true });
+      mkdirSync(path.join(inc, "folders/.config"), { recursive: true }); // dossier suivi caché : gardé
       const { cat } = catalog(dir, {}, false);
       await cat.open();
       expect(defaultVersion(cat.versions(), "B")).toBe(path.join(dest, "cairn/A/versions/2026-11-01T120000"));
       const source = await openRestoreSource(inc);
-      expect(source).toMatchObject({ kind: "cairn", machine: "A", arch: "arm64", originalHome: "/Users/a" });
+      expect(source).toMatchObject({
+        kind: "cairn",
+        machine: "A",
+        arch: "arm64",
+        originalHome: "/Users/a",
+        incomplete: true,
+      });
       expect(source?.folders).toEqual([
+        { name: ".config", originalPath: "/Users/a/.config", dir: path.join(inc, "folders/.config") },
         { name: "workspaces", originalPath: "/Volumes/workspaces", dir: path.join(inc, "folders/workspaces") },
       ]);
       expect(source?.date?.getDate()).toBe(28);
