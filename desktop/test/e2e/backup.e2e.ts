@@ -60,9 +60,10 @@ test("progression : compteurs pendant le comptage, puis finalisation pendant que
   await expect(
     parallel.getByRole("region", { name: "Backup to nas.local" }).getByText(/Fingerprinting the new files/),
   ).toBeVisible();
+  // Une ligne par rsync de copie en cours : 4 dossiers copiés en même temps.
   await expect(
     parallel.getByRole("region", { name: "Backup to cairn" }).getByText(/Copy · folder \d+ of 10/),
-  ).toBeVisible();
+  ).toHaveCount(4);
   // Jamais 100 % avant la fin.
   await expect(parallel.getByText("100 %")).toHaveCount(0);
   await parallel.close();
