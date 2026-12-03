@@ -18,6 +18,7 @@ import {
   detectRsync,
   isPartialSummary,
   isPartialTransfer,
+  isVanishedLine,
   type RsyncBinary,
   restoreMissing,
   runRsync,
@@ -543,8 +544,12 @@ export class BackupEngine {
             // (rsync GNU ajoute sa ligne de synthèse « some files/attrs were not transferred ».)
             const other = errors.split("\n").filter((l) => l !== "" && !isPartialSummary(l));
             const onlyDenied = other.length === 0 && denied.count > partDenied;
-            if (!onlyDenied)
-              warnings.push(t("backup.warning.partial", part.target, status) + (errors ? `\n${errors}` : ""));
+            // Première ligne : la synthèse montrée dans l'interface ; la sortie de rsync suit, pour le journal.
+            const vanishedOnly = other.length > 0 && other.every(isVanishedLine);
+            const summary = vanishedOnly
+              ? t("backup.warning.vanished", part.target)
+              : t("backup.warning.partial", part.target, status);
+            if (!onlyDenied) warnings.push(summary + (errors ? `\n${errors}` : ""));
           } else if (status !== 0) {
             throw BackupError.rsyncFailed(part.target, status, errors);
           }

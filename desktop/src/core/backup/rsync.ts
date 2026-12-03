@@ -390,3 +390,16 @@ export function isPartialTransfer(status: number): boolean {
 export function isPartialSummary(line: string): boolean {
   return /^rsync error: some files(?:\/attrs)? were not transferred/.test(line);
 }
+
+/**
+ * Fichier disparu entre la liste et sa copie : modifié pendant la sauvegarde (référence git élaguée par un `fetch`,
+ * fichier temporaire…). openrsync (le rsync de macOS) l'écrit `open (2) in /: No such file or directory`, code 23 ;
+ * rsync GNU `file has vanished: …`, code 24.
+ */
+export function isVanishedLine(line: string): boolean {
+  return (
+    /No such file or directory$/.test(line) ||
+    /^file has vanished: /.test(line) ||
+    /^rsync warning: some files vanished before they could be transferred/.test(line)
+  );
+}

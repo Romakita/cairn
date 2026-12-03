@@ -837,3 +837,43 @@ describe("regressions: backup (copies mises de côté)", () => {
     });
   }, 60_000);
 });
+
+describe.skipIf(!native)("regressions: backup (rsync partiel)", () => {
+  test("vanished-files: fichiers disparus pendant la copie (openrsync, code 23) : une ligne de synthèse, le détail après", async () => {
+    await withTempDir(async (dir) => {
+      const src = path.join(dir, "src");
+      writeFile(path.join(src, "a.txt"), 10);
+      // openrsync : la copie réussit, puis signale des refs git élaguées pendant la sauvegarde, code 23.
+      const bin = path.join(dir, "bin");
+      mkdirSync(bin, { recursive: true });
+      const script = path.join(bin, "rsync");
+      writeFileSync(
+        script,
+        `#!/bin/sh
+case " $* " in *" -n "*) exec /usr/bin/rsync "$@";; esac
+/usr/bin/rsync "$@" || exit $?
+for r in a b c; do
+  echo "rsync(1): error: ${src}/.git/logs/refs/remotes/origin/$r: open (2) in /: No such file or directory" >&2
+done
+exit 23
+`,
+      );
+      chmodSync(script, 0o755);
+      const engine = new BackupEngine({ rsync: { path: script, gnu: false } });
+      const r = await engine.copy({
+        parts: [backupPart("folder", "folders/src", src)],
+        root: path.join(dir, "dest"),
+        retention: RECOMMENDED_RETENTION,
+        dryRun: false,
+        machine: "m",
+      });
+      expect(r.failedParts).toEqual([]);
+      expect(r.warnings).toHaveLength(1);
+      const [summary, ...detail] = r.warnings[0]!.split("\n");
+      expect(summary).toBe("folders/src: some files disappeared while being copied (changed during the backup)");
+      // Le détail de rsync reste pour le journal.
+      expect(detail).toHaveLength(3);
+      expect(detail[0]).toContain("No such file or directory");
+    });
+  });
+});

@@ -99,7 +99,8 @@
     "backup.ui.verify.running": "Checking a sample of the latest version…",
     "backup.ui.verify_full.help": "Rereads every file of every version. Long, changes nothing.",
     "cli.backup.full_disk_denied": "Warning: no Full Disk Access. Documents, Downloads and other protected folders won't be backed up. Add the app running cairn (Terminal, iTerm…) in System Settings › Privacy & Security › Full Disk Access.",
-    "cli.backup.permission_denied": "{1}: {2} item(s) not backed up: macOS denied access (Full Disk Access needed)"
+    "cli.backup.permission_denied": "{1}: {2} item(s) not backed up: macOS denied access (Full Disk Access needed)",
+    "backup.warning.vanished": "{1}: some files disappeared while being copied (changed during the backup)"
   },
   "fr": {
     "backup.error.nas_authentication": "Le NAS a refusé le compte « {2} » pour « {1} » : vérifiez le nom d'utilisateur de la destination et son mot de passe dans le Trousseau",
@@ -201,6 +202,7 @@
     "backup.ui.verify.running": "Contrôle d’un échantillon de la dernière version…",
     "backup.ui.verify_full.help": "Relit chaque fichier de chaque version. Long, ne modifie rien.",
     "cli.backup.full_disk_denied": "Attention : pas d'Accès complet au disque. Documents, Téléchargements et d'autres dossiers protégés ne seront pas sauvegardés. Ajoutez l'app qui lance cairn (Terminal, iTerm…) dans Réglages Système › Confidentialité et sécurité › Accès complet au disque.",
-    "cli.backup.permission_denied": "{1} : {2} élément(s) non sauvegardé(s) : macOS en a refusé l'accès (Accès complet au disque nécessaire)"
+    "cli.backup.permission_denied": "{1} : {2} élément(s) non sauvegardé(s) : macOS en a refusé l'accès (Accès complet au disque nécessaire)",
+    "backup.warning.vanished": "{1} : des fichiers ont disparu pendant la copie (modifiés pendant la sauvegarde)"
   }
 }

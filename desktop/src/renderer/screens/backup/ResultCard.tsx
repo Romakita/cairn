@@ -92,7 +92,8 @@ export function ResultCard({ result: r, label, onDismiss }: ResultCardProps) {
         <Banner tone="warning">
           <ul className={styles.list}>
             {r.warnings.map((w) => (
-              <li key={w}>{w}</li>
+              // Première ligne seulement : la sortie de rsync qui suit reste dans le journal.
+              <li key={w}>{w.split("\n", 1)[0]}</li>
             ))}
           </ul>
         </Banner>
