@@ -6,7 +6,7 @@ import { currentLanguage, setLanguage, t } from "../../../core/l10n.ts";
 import type { NavigationRequest, Route } from "../../../shared/contract.ts";
 import { useApi, useNavigation, useSnapshot } from "../../api/hooks.ts";
 import { MessageBar } from "../../ui/MessageBar.tsx";
-import { Spinner } from "../../ui/Spinner.tsx";
+import { OrbitRing } from "../../ui/OrbitRing.tsx";
 import { AIScreen } from "../ai/AIScreen.tsx";
 import { BackupScreen } from "../backup/BackupScreen.tsx";
 import { GitScreen } from "../git/GitScreen.tsx";
@@ -101,8 +101,8 @@ export function Shell() {
 
   if (!snapshot) {
     return (
-      <div className={styles.loading} data-testid="shell">
-        <Spinner size="regular" label={t("shell.loading")} />
+      <div className={styles.loading} data-testid="shell" role="status" aria-label={t("shell.loading")}>
+        <OrbitRing />
       </div>
     );
   }

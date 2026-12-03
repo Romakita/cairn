@@ -11,7 +11,6 @@ import { Banner } from "../../ui/Banner.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { MiddleText } from "../../ui/MiddleText.tsx";
-import { OrbitRing } from "../../ui/OrbitRing.tsx";
 import { PageHeader } from "../../ui/PageHeader.tsx";
 import { PillPicker } from "../../ui/PillPicker.tsx";
 import type { ScreenProps } from "../types.ts";
@@ -210,22 +209,22 @@ function StorageContent({ snapshot, route, request, navigate }: ScreenProps & { 
     const previous = analysis.folders.reduce((n, f) => n + (f.root?.fileCount ?? 0), 0);
     const fraction = previous > 0 && p ? Math.min(p.files / previous, 0.99) : undefined;
     body = (
-      <div className={styles.scanning} aria-busy="true">
-        <h2 className={styles.scanTitle}>{t("scan.progress_title", name)}</h2>
-        <OrbitRing size={168} stroke={8}>
-          {fraction !== undefined && <span className={styles.scanPercent}>{Fmt.percent(fraction, 1, 0)}</span>}
-        </OrbitRing>
+      <EmptyState
+        busy
+        progress={fraction}
+        heading={t("scan.progress_title", name)}
+        actions={
+          <Button variant="outline" onClick={() => void api.cancelScan()}>
+            {t("action.stop")}
+          </Button>
+        }
+      >
         <span className={styles.progressLine}>
           {t("scan.progress", Fmt.count(p?.files ?? 0), Fmt.bytes(p?.bytes ?? 0))}
           {p && p.errors > 0 && ` · ${t("storage.scan.unreadable", p.errors)}`}
         </span>
         {p?.current && <MiddleText text={p.current} className={styles.current} />}
-        <div className={styles.scanActions}>
-          <Button variant="outline" onClick={() => void api.cancelScan()}>
-            {t("action.stop")}
-          </Button>
-        </div>
-      </div>
+      </EmptyState>
     );
   } else if (config.config.folders.length === 0) {
     body = (

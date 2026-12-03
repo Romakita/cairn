@@ -285,6 +285,12 @@
   font: var(--text-progress-title);
 }
 
+.ringValue {
+  font: var(--text-stat);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
 .count {
   font: var(--text-meta);
   color: var(--color-text-secondary);

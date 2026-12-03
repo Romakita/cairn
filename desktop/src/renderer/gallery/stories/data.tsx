@@ -1,6 +1,7 @@
 import { Cpu, FileUp, HardDrive, House, Search, Server } from "lucide-react";
 import type { CSSProperties } from "react";
 import { Fmt } from "../../../core/format.ts";
+import { EmptyState } from "../../ui/EmptyState.tsx";
 import {
   Badge,
   BreakdownBar,
@@ -201,6 +202,27 @@ export const feedback = (): Story[] => [
         <OrbitRing>{`${num(v, "percent")} %`}</OrbitRing>
         <OrbitRing />
       </Row>
+    ),
+  },
+  {
+    id: "feedback.empty_state_busy",
+    group: "feedback",
+    component: "EmptyState",
+    width: 560,
+    controls: [
+      { kind: "text", key: "label", default: "Analyzing workspaces + 1…" },
+      { kind: "toggle", key: "known", default: true },
+      { kind: "number", key: "percent", min: 0, max: 100, default: 42 },
+    ],
+    render: (v) => (
+      <EmptyState
+        busy
+        progress={bool(v, "known") ? num(v, "percent") / 100 : undefined}
+        heading={text(v, "label")}
+        actions={<Button variant="outline">{s("action.stop")}</Button>}
+      >
+        {s("scan.progress", Fmt.count(153_004), Fmt.bytes(62_400_000_000))}
+      </EmptyState>
     ),
   },
   {

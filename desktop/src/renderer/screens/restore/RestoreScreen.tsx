@@ -34,6 +34,7 @@ import { Card } from "../../ui/Card.tsx";
 import { Checkbox } from "../../ui/Checkbox.tsx";
 import { FolderRow } from "../../ui/FolderRow.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { OrbitRing } from "../../ui/OrbitRing.tsx";
 import { PasswordField } from "../../ui/PasswordField.tsx";
 import { ProgressBar } from "../../ui/ProgressBar.tsx";
 import { RowDivider } from "../../ui/RowDivider.tsx";
@@ -305,7 +306,16 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
             <Card label={t("restore.ui.running.title")}>
               <div className={styles.progress}>
                 <div className={styles.progressHead}>
-                  {finished ? <Icon icon={restore.ok ? Check : TriangleAlert} size={20} /> : <Spinner size="regular" />}
+                  {finished ? (
+                    <Icon icon={restore.ok ? Check : TriangleAlert} size={20} />
+                  ) : (
+                    // Anneau d'activité, comme l'analyse et la sauvegarde : étapes faites sur le total au centre.
+                    <OrbitRing>
+                      {progress.total > 0 && (
+                        <span className={styles.ringValue}>{Fmt.percent(progress.done / progress.total, 1, 0)}</span>
+                      )}
+                    </OrbitRing>
+                  )}
                   <span className={styles.progressTitle}>
                     {finished
                       ? restore.ok
