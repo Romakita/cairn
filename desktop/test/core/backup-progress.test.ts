@@ -52,6 +52,39 @@ describe("backup-progress", () => {
       expect(t.snapshot().phase).toBe("done");
     });
 
+    test("copie parallèle : une ligne par rsync, chacune garde le début de sa liste", () => {
+      let now = 1_000;
+      const t = new DestinationTracker("a", false, () => {}, { throttleMs: 0, now: () => now });
+      const worker = (folderIndex: number, listing: boolean, current = "") => ({
+        folderIndex,
+        folderName: `d${folderIndex}`,
+        listing,
+        current,
+      });
+      t.copy({ part: "folders/x", folderCount: 4, workers: [worker(1, true), worker(2, true)] });
+      now = 4_000;
+      t.copy({
+        part: "folders/x",
+        folderCount: 4,
+        workers: [worker(1, true), worker(2, false, "d2/a"), worker(3, true)],
+      });
+      const w = t.snapshot().copy?.workers ?? [];
+      expect(w.map((x) => [x.folderIndex, x.listingSince])).toEqual([
+        [1, 1_000], // toujours en liste depuis le début
+        [2, null], // fichiers vus
+        [3, 4_000], // nouveau rsync
+      ]);
+      // Hors copie en morceaux (récupération, fin de partie) : plus aucune ligne parallèle.
+      t.copy({ part: "folders/x", workers: [] });
+      expect(t.snapshot().copy?.workers).toEqual([]);
+      // Une mise à jour sans `workers` garde ceux de la même partie, jamais ceux d'une autre.
+      t.copy({ part: "folders/x", workers: [worker(1, false, "d1/b")] });
+      t.copy({ part: "folders/x", processed: 3 });
+      expect(t.snapshot().copy?.workers).toHaveLength(1);
+      t.copy({ part: "folders/y", processed: 4 });
+      expect(t.snapshot().copy?.workers).toEqual([]);
+    });
+
     test("compteurs visibles pendant tout le comptage, total connu jusqu'au nouveau total", () => {
       const t = new DestinationTracker("a", false, () => {}, { throttleMs: 0 });
       t.preparing({ key: "backup.prepare.parts", args: [] });

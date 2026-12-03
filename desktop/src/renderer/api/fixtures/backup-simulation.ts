@@ -6,6 +6,7 @@
 //  30 – 36 s  « disk » : finalisation ; puis les deux sont terminées.
 // Même modèle que le main (`DestinationProgress`, backup/progress.ts).
 import type {
+  CopyProgress,
   CounterProgress,
   DestinationProgress,
   DestinationResultSummary,
@@ -69,10 +70,21 @@ function finishing(progress: number, steps: readonly FinishStepId[]): FinishStep
   });
 }
 
-function copy(progress: number, counted: boolean) {
+function copy(progress: number, counted: boolean): CopyProgress {
   const expected = counted ? NEW_TOTAL : KNOWN_TOTAL;
   const processed = Math.round(ease(progress) * NEW_TOTAL);
   const folderIndex = Math.min(FOLDERS.length, Math.floor(progress * FOLDERS.length) + 1);
+  // Jusqu'à 4 rsync en parallèle : le dossier courant et les suivants.
+  const workers =
+    progress >= 1
+      ? []
+      : FOLDERS.slice(folderIndex - 1, folderIndex + 3).map((name, i) => ({
+          folderIndex: folderIndex + i,
+          folderName: name,
+          listing: progress < 0.03,
+          listingSince: progress < 0.03 ? Date.now() : null,
+          current: `${name}/src/item-${(processed + i * 131) % 997}.ts`,
+        }));
   return {
     part: "folders/workspaces",
     partIndex: 1,
@@ -89,6 +101,7 @@ function copy(progress: number, counted: boolean) {
     percent: Math.min(99, Math.floor((processed / expected) * 100)),
     current: `${FOLDERS[folderIndex - 1] ?? ""}/src/item-${processed % 997}.ts`,
     restoring: null,
+    workers,
   };
 }
 

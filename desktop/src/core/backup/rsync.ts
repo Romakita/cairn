@@ -44,31 +44,98 @@ export async function detectRsync(): Promise<RsyncBinary> {
   }
 }
 
-/** Morceau de copie : un dossier du premier niveau (`label`), ou les fichiers du premier niveau (`label` nul). */
+/**
+ * Morceau de copie : un dossier du premier niveau (`label`), les fichiers du premier niveau (`label` nul), ou une
+ * tranche de la liste de fichiers de la partie (`filesFrom`, `label` : son premier dossier).
+ */
 export interface CopyChunk {
   label: string | null;
   filters: string[];
+  /** Tranche de `part.filesFrom` copiée par ce morceau (absent : toute la liste, ou pas de liste). */
+  filesFrom?: string[];
 }
 
 /** Un seul morceau, sans filtre. */
 export const WHOLE_PART: readonly CopyChunk[] = [{ label: null, filters: [] }];
 
+/** Nombre maximal de tranches d'une liste de fichiers (plus que de rsync parallèles : la pile s'équilibre). */
+export const MAX_LIST_SHARDS = 16;
+
 function sortNames(names: string[]): string[] {
   return names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+/** La partie vue par un morceau : sa tranche de liste à la place de la liste entière. */
+export function chunkPart(part: BackupPart, chunk: CopyChunk): BackupPart {
+  return chunk.filesFrom ? { ...part, filesFrom: chunk.filesFrom } : part;
+}
+
+function trimSlashes(p: string): string {
+  return p.replace(/^\/+/, "").replace(/\/+$/, "");
+}
+
+/**
+ * Tranches d'une liste de fichiers, disjointes : les entrées d'un même dossier restent ensemble, et une entrée sous un
+ * dossier listé (copié en entier avec `-r`) suit ce dossier. Les plus gros groupes d'abord, dans la tranche la moins
+ * remplie. Une seule tranche (liste entière) s'il n'y a qu'un groupe.
+ */
+export function shardFileList(files: readonly string[], max = MAX_LIST_SHARDS): CopyChunk[] {
+  const entries = [...new Set(files.map(trimSlashes).filter((f) => f !== ""))].sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  const listed = new Set(entries);
+  const groups = new Map<string, string[]>();
+  for (const e of entries) {
+    // Ancêtre listé le plus haut : l'entrée est déjà copiée avec lui.
+    let key = path.posix.dirname(e);
+    for (let d = path.posix.dirname(e); d !== "." && d !== "/"; d = path.posix.dirname(d)) {
+      if (listed.has(d)) key = path.posix.dirname(d);
+    }
+    const g = groups.get(key);
+    if (g) g.push(e);
+    else groups.set(key, [e]);
+  }
+  if (groups.size <= 1) return [...WHOLE_PART];
+  const n = Math.min(max, groups.size);
+  const shards = Array.from({ length: n }, () => ({ keys: [] as string[], files: [] as string[] }));
+  const sorted = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1));
+  for (const [key, g] of sorted) {
+    const s = shards.reduce((min, x) => (x.files.length < min.files.length ? x : min));
+    s.keys.push(key);
+    s.files.push(...g);
+  }
+  return shards.map((s) => ({ label: s.keys.sort()[0] ?? null, filters: [], filesFrom: s.files.sort() }));
+}
+
+/**
+ * Dossiers parents des entrées d'une liste, créés d'avance dans `dest` : les rsync parallèles d'une liste découpée
+ * les trouvent déjà là au lieu de se disputer leur création (rsync leur donne ensuite droits et dates).
+ */
+export async function prepareListDirs(chunks: readonly CopyChunk[], dest: string): Promise<void> {
+  const dirs = new Set<string>();
+  for (const c of chunks) {
+    for (const f of c.filesFrom ?? []) {
+      const d = path.posix.dirname(f);
+      if (d !== "." && d !== "/") dirs.add(d);
+    }
+  }
+  for (const d of dirs) await mkdir(path.join(dest, d), { recursive: true });
+}
+
 /**
  * Copie d'une partie en morceaux : un par dossier du premier niveau, puis un pour les fichiers du premier niveau.
- * Un seul morceau sans filtre pour une liste de fichiers, ≤ 1 entrée, un nom avec joker ou sans sous-dossier.
+ * Liste de fichiers : tranches disjointes (`shardFileList`). Un seul morceau sans filtre pour ≤ 1 entrée, un nom avec
+ * joker ou sans sous-dossier.
  */
 export async function copyChunks(part: BackupPart): Promise<CopyChunk[]> {
+  if (part.filesFrom !== null) return shardFileList(part.filesFrom);
   let names: string[];
   try {
     names = sortNames(await readdir(part.source));
   } catch {
     names = [];
   }
-  if (part.filesFrom !== null || names.length <= 1 || names.some((n) => /[*?[\]\\]/.test(n))) return [...WHOLE_PART];
+  if (names.length <= 1 || names.some((n) => /[*?[\]\\]/.test(n))) return [...WHOLE_PART];
   const dirs: string[] = [];
   const files: string[] = [];
   for (const n of names) {
@@ -117,6 +184,11 @@ export interface RsyncRequest {
   /** Règles ajoutées après les exclusions de la partie (morceau). */
   filters?: readonly string[];
   deleteExcluded?: boolean;
+  /**
+   * `--delete` (vrai par défaut). Faux pour une tranche de liste : rien ne protège les fichiers des autres tranches,
+   * copiées en même temps dans les mêmes dossiers (la version de travail part vide).
+   */
+  delete?: boolean;
   extraArgs?: readonly string[];
 }
 
@@ -138,11 +210,15 @@ export function rsyncArgs(
     filters?: readonly string[];
     extraArgs?: readonly string[];
     deleteExcluded?: boolean;
+    delete?: boolean;
   },
   files: RsyncFiles,
 ): string[] {
-  const args = [ARCHIVE, "--out-format=%i|%n", `--partial-dir=${PARTIAL_DIR}`, "--delete"];
-  if (r.deleteExcluded ?? true) args.push("--delete-excluded");
+  const args = [ARCHIVE, "--out-format=%i|%n", `--partial-dir=${PARTIAL_DIR}`];
+  if (r.delete ?? true) {
+    args.push("--delete");
+    if (r.deleteExcluded ?? true) args.push("--delete-excluded");
+  }
   if (binary.gnu) args.splice(1, 0, "-H");
   if (r.dryRun) args.push("-n");
   if (files.excludeFrom) args.push(`--exclude-from=${files.excludeFrom}`);
@@ -294,6 +370,7 @@ export async function runRsync(request: RsyncRequest, run: RsyncRun): Promise<Rs
         filters: request.filters,
         extraArgs: request.extraArgs,
         deleteExcluded: request.deleteExcluded,
+        delete: request.delete,
       },
       files,
     );

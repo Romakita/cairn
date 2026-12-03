@@ -3,6 +3,7 @@
 import type {
   BackupPhase,
   CopyProgress,
+  CopyWorkerProgress,
   DestinationProgress,
   FinishStepProgress,
 } from "../../../core/backup/progress.ts";
@@ -149,6 +150,21 @@ export function copyRowLabel(c: CopyProgress): string {
   if (c.restoring) return t("backup.ui.restoring", c.restoring.index, c.restoring.count);
   if (c.folderCount <= 1 && c.folderName === null) return t("backup.worker.copy");
   return t("backup.worker.copy_chunk", c.folderIndex, c.folderCount, c.folderName ?? t("backup.worker.root_files"));
+}
+
+/** Ligne d'un rsync de copie parallèle : dossier n sur N. */
+export function copyWorkerLabel(c: CopyProgress, w: CopyWorkerProgress): string {
+  if (c.folderCount <= 1 && w.folderName === null) return t("backup.worker.copy");
+  return t("backup.worker.copy_chunk", w.folderIndex, c.folderCount, w.folderName ?? t("backup.worker.root_files"));
+}
+
+/** Détail d'un rsync de copie parallèle : fichier courant, ou liste en cours depuis N secondes. */
+export function copyWorkerDetail(w: CopyWorkerProgress, now: number): string {
+  if (w.listing) {
+    if (w.listingSince === null) return t("backup.ui.listing_short");
+    return t("backup.ui.listing", Fmt.duration(Math.max(0, (now - w.listingSince) / 1000)));
+  }
+  return w.current || t("backup.ui.listing_short");
 }
 
 /** Détail de la ligne « Copie » : fichier courant, ou liste en cours depuis N secondes. */

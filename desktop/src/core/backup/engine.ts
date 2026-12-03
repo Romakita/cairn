@@ -8,16 +8,18 @@ import { lstat, mkdir, readdir, rename, rm, symlink, unlink } from "../fs-promis
 import { DeniedCounter, type PermissionDenied } from "../full-disk-access.ts";
 import { t } from "../l10n.ts";
 import { ProcessGroup } from "../process.ts";
-import { countParts } from "./count.ts";
+import { countParts, WorkPile } from "./count.ts";
 import { writeChecksums } from "./integrity.ts";
 import { type ManifestExtra, macOSVersionString, writeManifest } from "./manifest.ts";
 import { DestinationTracker } from "./progress.ts";
 import {
   type CopyChunk,
+  chunkPart,
   copyChunks,
   detectRsync,
   isPartialSummary,
   isPartialTransfer,
+  prepareListDirs,
   type RsyncBinary,
   restoreMissing,
   runRsync,
@@ -155,7 +157,18 @@ export interface EngineOptions {
   retentionKeep?: RetentionKeep;
   /** `operatingSystemVersionString` (manifest). */
   macos?: () => Promise<string>;
+  /** rsync de copie en parallèle (un par morceau d'une partie), `COPY_WORKERS` par défaut. */
+  copyWorkers?: number;
 }
+
+/**
+ * rsync de copie lancés en même temps sur les morceaux d'une partie (dossiers du premier niveau, tranches d'une liste) :
+ * avec beaucoup de petits fichiers, un seul rsync passe son temps à attendre le disque.
+ */
+export const COPY_WORKERS = 4;
+
+/** Compteurs quand le total d'une sauvegarde précédente est connu (sinon `COUNT_WORKERS`). */
+export const COUNT_WORKERS_WHEN_KNOWN = 2;
 
 async function readable(dir: string): Promise<boolean> {
   try {
@@ -318,13 +331,15 @@ export async function keepFailedForResume(
 
 export class BackupEngine {
   private cancelled = false;
-  /** rsync de la copie (un à la fois) et des compteurs. */
+  /** rsync de la copie (jusqu'à `copyWorkers` à la fois) et des compteurs. */
   private readonly copyGroup = new ProcessGroup();
+  private readonly copyWorkers: number;
   private readonly countGroups = new Set<ProcessGroup>();
   private binary: RsyncBinary | null;
 
   constructor(private readonly options: EngineOptions = {}) {
     this.binary = options.rsync ?? null;
+    this.copyWorkers = Math.max(1, options.copyWorkers ?? COPY_WORKERS);
   }
 
   get isCancelled(): boolean {
@@ -401,7 +416,7 @@ export class BackupEngine {
       for (const rel of await pruneRemovedParts(work, parts)) params.log?.(`removed part ${rel} from resumed version`);
     }
 
-    // Comptage pendant la copie (4 rsync -n, une pile de morceaux commune à toutes les parties). Le total connu d'une
+    // Comptage pendant la copie (4 rsync -n, 2 si le total est connu, une pile de morceaux commune à toutes les parties). Le total connu d'une
     // sauvegarde précédente sert jusqu'à la fin du nouveau comptage ; les compteurs restent visibles tout du long.
     const expected = params.expectedFiles ?? {};
     const known =
@@ -416,6 +431,8 @@ export class BackupEngine {
     const counting = (async () => {
       await countParts(parts, {
         binary,
+        // Total d'une sauvegarde précédente déjà connu : 2 compteurs suffisent, le disque source sert d'abord la copie.
+        workers: known !== null ? COUNT_WORKERS_WHEN_KNOWN : undefined,
         group: countGroup,
         onWorker: (i, w) => tracker.counter(i, w),
         onFound: (d) => tracker.found(d),
@@ -455,30 +472,50 @@ export class BackupEngine {
         const errorLines: string[] = [];
         const partDenied = denied.count;
         try {
-          for (const [i, chunk] of chunks.entries()) {
-            if (this.cancelled) throw BackupError.cancelled();
-            const baseSeen = seen;
-            const baseFiles = partFiles;
-            const baseBytes = partBytes;
-            const position = {
+          // Dossiers des tranches d'une liste créés d'avance : les rsync parallèles ne se disputent pas leur création.
+          if (!dryRun && chunks.some((c) => c.filesFrom)) await prepareListDirs(chunks, dest);
+          // Morceaux en cours : avancement de chacun, additionné à celui des morceaux finis.
+          const running = new Map<number, { n: number; m: number; b: number; current: string }>();
+          const report = (): void => {
+            let n = 0;
+            let m = 0;
+            let b = 0;
+            for (const r of running.values()) {
+              n += r.n;
+              m += r.m;
+              b += r.b;
+            }
+            const workers = [...running.entries()]
+              .sort((a, z) => a[0] - z[0])
+              .map(([i, r]) => ({
+                folderIndex: i + 1,
+                folderName: chunks[i]!.label,
+                listing: r.m === 0,
+                current: r.current,
+              }));
+            const latest = workers.at(-1);
+            tracker.copy({
               part: part.target,
               partIndex: index + 1,
               partCount: parts.length,
-              folderIndex: i + 1,
+              folderIndex: latest?.folderIndex ?? chunks.length,
               folderCount: chunks.length,
-              folderName: chunk.label,
-            };
-            tracker.copy({
-              ...position,
-              listing: true,
-              files: files + baseFiles,
-              bytes: bytes + baseBytes,
-              processed: done + baseSeen,
-              current: "",
+              folderName: latest?.folderName ?? null,
+              listing: workers.every((w) => w.listing),
+              files: files + partFiles + n,
+              bytes: bytes + partBytes + b,
+              processed: done + seen + m,
+              current: workers.find((w) => w.current !== "")?.current ?? "",
+              workers,
             });
+          };
+          const copyChunk = async (i: number): Promise<void> => {
+            const chunk = chunks[i]!;
+            running.set(i, { n: 0, m: 0, b: 0, current: "" });
+            report();
             const r = await runRsync(
               {
-                part,
+                part: chunkPart(part, chunk),
                 dest,
                 linkDest,
                 resumeLinkDests,
@@ -486,25 +523,23 @@ export class BackupEngine {
                 forceRecopy: i === 0 ? (params.forceRecopy?.[part.target] ?? []) : [],
                 filters: chunk.filters,
                 deleteExcluded: chunk.filters.length === 0,
+                // Tranche d'une liste : sans `--delete`, qui effacerait ce que les autres tranches viennent d'écrire.
+                delete: !chunk.filesFrom,
               },
               {
                 binary,
                 group: this.copyGroup,
                 measure: true,
                 onProgress: (n, m, current, b) => {
-                  seen = baseSeen + m;
-                  tracker.copy({
-                    ...position,
-                    listing: m === 0,
-                    files: files + baseFiles + n,
-                    bytes: bytes + baseBytes + b,
-                    processed: done + baseSeen + m,
-                    current,
-                  });
+                  const live = running.get(i);
+                  if (!live) return;
+                  Object.assign(live, { n, m, b, current: current || live.current });
+                  report();
                 },
               },
             );
-            seen = baseSeen + r.examined;
+            running.delete(i);
+            seen += r.examined;
             partFiles += r.transferred;
             partBytes += r.bytes;
             status = worstStatus(status, r.status);
@@ -512,7 +547,36 @@ export class BackupEngine {
             else copiedChunks.push(chunk);
             if (r.errors) errorLines.push(r.errors);
             denied.merge(r.denied);
+            report();
+          };
+          // Fichiers abîmés à recopier : copiés par le premier morceau, seul, avant les autres (sa recopie préalable
+          // touche toute la partie).
+          const pile = new WorkPile(chunks.length);
+          if ((params.forceRecopy?.[part.target] ?? []).length > 0) {
+            pile.take();
+            await copyChunk(0);
           }
+          // Erreur autre qu'un code de rsync (destination disparue…) : plus aucun morceau ne démarre, ceux en cours
+          // finissent, puis l'erreur remonte.
+          let failure: { error: unknown } | null = null;
+          const worker = async (): Promise<void> => {
+            for (;;) {
+              if (this.cancelled || failure) return;
+              const i = pile.take();
+              if (i === null) return;
+              try {
+                await copyChunk(i);
+              } catch (error) {
+                running.delete(i);
+                failure ??= { error };
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(this.copyWorkers, chunks.length) }, () => worker()));
+          if (failure) throw (failure as { error: unknown }).error;
+          if (this.cancelled) throw BackupError.cancelled();
+          // Ordre des morceaux réussis indépendant de l'ordre de fin des rsync.
+          copiedChunks.sort((a, z) => chunks.indexOf(a) - chunks.indexOf(z));
           const errors = errorLines.join("\n");
           // Reprise copiée par morceaux (sans --delete-excluded) : une passe qui ne copie rien retire ce qui a disparu de
           // la source et ce qui est désormais exclu. Seulement si toutes les copies ont réussi et que la source est
@@ -525,7 +589,7 @@ export class BackupEngine {
             !this.cancelled &&
             (await readable(part.source))
           ) {
-            tracker.copy({ part: part.target, listing: false, current: "" });
+            tracker.copy({ part: part.target, listing: false, current: "", workers: [] });
             await runRsync(
               { part, dest, linkDest: null, dryRun: false, extraArgs: ["--existing", "--ignore-existing"] },
               { binary, group: this.copyGroup },
@@ -560,12 +624,13 @@ export class BackupEngine {
                   listing: true,
                   current: "",
                   restoring: { index: i + 1, count: resumeLinkDests.length },
+                  workers: [],
                 });
                 const r = await restoreMissing(binary, from, dest, this.copyGroup, filters);
                 if (r.cancelled || this.cancelled) throw BackupError.cancelled();
                 if (r.status !== 0) throw BackupError.rsyncFailed(part.target, r.status, r.errors);
               }
-              tracker.copy({ part: part.target, listing: false, restoring: null });
+              tracker.copy({ part: part.target, listing: false, restoring: null, workers: [] });
             }
             await rm(path.join(work, RESUME_DIR, part.target), { recursive: true, force: true });
           }
@@ -581,7 +646,7 @@ export class BackupEngine {
         bytesByPart[part.target] = partBytes;
         files += partFiles;
         bytes += partBytes;
-        tracker.copy({ part: part.target, files, bytes, processed, listing: false, current: "" });
+        tracker.copy({ part: part.target, files, bytes, processed, listing: false, current: "", workers: [] });
       }
       // Toutes les parties copiées : rien de mis de côté ne doit entrer dans la version. Parties en échec : leurs copies
       // restent jusqu'à `finish`, qui les garde pour la reprise.

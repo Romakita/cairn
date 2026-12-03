@@ -21,7 +21,7 @@ import { BackupEngine, excessVersions } from "../../src/core/backup/engine.ts";
 import { attachFailure, SparseImage } from "../../src/core/backup/image.ts";
 import { readChecksums, recopyPlanFrom, verifyVersion } from "../../src/core/backup/integrity.ts";
 import { type DestinationProgress, DestinationTracker } from "../../src/core/backup/progress.ts";
-import { copyChunks, detectRsync } from "../../src/core/backup/rsync.ts";
+import { copyChunks, detectRsync, shardFileList, WHOLE_PART } from "../../src/core/backup/rsync.ts";
 import { BackupService } from "../../src/core/backup/run.ts";
 import { destinationState, keptLogs, loadRunState } from "../../src/core/backup/run-state.ts";
 import { MemorySecrets } from "../../src/core/backup/secrets.ts";
@@ -271,6 +271,125 @@ describe("backup", () => {
       }
     });
   });
+
+  test("file_list_is_split_into_disjoint_shards", () => {
+    // Un seul dossier : la liste entière, sans découpage.
+    expect(shardFileList(["p/a.json", "p/b.json"])).toEqual([...WHOLE_PART]);
+    const shards = shardFileList(
+      [
+        "/.claude/projects/a/1.jsonl",
+        ".claude/projects/a/2.jsonl",
+        ".claude/projects/b/1.jsonl",
+        "notes",
+        "notes/x.md",
+      ],
+      2,
+    );
+    expect(shards).toHaveLength(2);
+    // Chaque entrée dans une seule tranche ; un dossier listé (`notes`) garde ce qu'il contient.
+    const all = shards.flatMap((c) => c.filesFrom ?? []);
+    expect(all.sort()).toEqual([
+      ".claude/projects/a/1.jsonl",
+      ".claude/projects/a/2.jsonl",
+      ".claude/projects/b/1.jsonl",
+      "notes",
+      "notes/x.md",
+    ]);
+    const shardOf = (f: string) => shards.findIndex((c) => c.filesFrom?.includes(f));
+    expect(shardOf(".claude/projects/a/1.jsonl")).toBe(shardOf(".claude/projects/a/2.jsonl"));
+    expect(shardOf("notes")).toBe(shardOf("notes/x.md"));
+    expect(shards.every((c) => c.filters.length === 0 && c.label !== null)).toBe(true);
+  });
+
+  test("chunks_are_copied_by_parallel_rsyncs", async () => {
+    await withTempDir(async (dir) => {
+      const src = path.join(dir, "src");
+      const dest = path.join(dir, "dest");
+      for (const name of ["alpha", "beta", "gamma", "delta", "epsilon"]) {
+        for (let i = 0; i < 3; i++) writeFile(path.join(src, `${name}/f${i}.txt`), 10);
+      }
+      writeFile(path.join(src, "top.txt"), 10);
+      // rsync qui note chaque copie (sans `-n`) en cours : début, pause, fin.
+      const log = path.join(dir, "rsync.log");
+      const bin = path.join(dir, "rsync");
+      writeFileSync(
+        bin,
+        `#!/bin/sh\ncase " $* " in *" -n "*) exec /usr/bin/rsync "$@";; esac\necho start >> "${log}"\nsleep 0.3\n/usr/bin/rsync "$@"\ns=$?\necho end >> "${log}"\nexit $s\n`,
+      );
+      chmodSync(bin, 0o755);
+      const progress: DestinationProgress[] = [];
+      const r = await new BackupEngine({ rsync: { path: bin, gnu: false }, copyWorkers: 4 }).run(
+        {
+          parts: [backupPart("folder", "folders/src", src)],
+          root: dest,
+          retention: rec,
+          dryRun: false,
+          machine: "m",
+          now: at("2026-11-01T120000"),
+        },
+        new DestinationTracker("d", false, (p) => progress.push(p), { throttleMs: 0 }),
+      );
+      expect(r.filesTransferred).toBe(16);
+      const work = path.join(versionsDir(dest, "m"), r.version!, "folders/src");
+      for (const name of ["alpha", "epsilon"])
+        expect(readdirSync(path.join(work, name)).sort()).toEqual(["f0.txt", "f1.txt", "f2.txt"]);
+      expect(existsSync(path.join(work, "top.txt"))).toBe(true);
+      // Jusqu'à 4 rsync à la fois, jamais plus.
+      let running = 0;
+      let most = 0;
+      for (const line of readFileSync(log, "utf8").trim().split("\n")) {
+        running += line === "start" ? 1 : -1;
+        most = Math.max(most, running);
+      }
+      expect(most).toBe(4);
+      // Une ligne par rsync en cours dans la progression, dans l'ordre des dossiers.
+      const widest = progress.reduce((n, p) => Math.max(n, p.copy?.workers.length ?? 0), 0);
+      expect(widest).toBe(4);
+      expect(progress.findLast((p) => p.copy)?.copy?.workers).toEqual([]);
+      expect(progress.findLast((p) => p.copy)?.copy?.processed).toBe(16);
+    });
+  }, 30_000);
+
+  test("file_list_part_is_copied_by_parallel_shards", async () => {
+    await withTempDir(async (dir) => {
+      const root = path.join(dir, "home");
+      const files: string[] = [];
+      for (const project of ["p1", "p2", "p3"]) {
+        for (let i = 0; i < 2; i++) {
+          const rel = `.tool/projects/${project}/c${i}.jsonl`;
+          writeFile(path.join(root, rel), 10);
+          files.push(rel);
+        }
+      }
+      writeFile(path.join(root, ".tool/projects/p1/not-listed.jsonl"), 10);
+      const part = backupPart("ai", "ai/tool/conversations", root, { filesFrom: files });
+      expect(await copyChunks(part)).toHaveLength(3);
+      // rsync qui note les arguments de chaque copie (sans `-n`).
+      const log = path.join(dir, "args.log");
+      const bin = path.join(dir, "rsync");
+      writeFileSync(
+        bin,
+        `#!/bin/sh\ncase " $* " in *" -n "*) ;; *) echo "$*" >> "${log}";; esac\nexec /usr/bin/rsync "$@"\n`,
+      );
+      chmodSync(bin, 0o755);
+      const r = await new BackupEngine({ rsync: { path: bin, gnu: false }, copyWorkers: 3 }).run({
+        parts: [part],
+        root: path.join(dir, "dest"),
+        retention: rec,
+        dryRun: false,
+        machine: "m",
+        now: at("2026-11-01T120000"),
+      });
+      expect(r.filesTransferred).toBe(6);
+      const work = path.join(versionsDir(path.join(dir, "dest"), "m"), r.version!, "ai/tool/conversations");
+      expect(readdirSync(path.join(work, ".tool/projects/p1")).sort()).toEqual(["c0.jsonl", "c1.jsonl"]);
+      expect(readdirSync(path.join(work, ".tool/projects")).sort()).toEqual(["p1", "p2", "p3"]);
+      // Tranches copiées en même temps dans les mêmes dossiers : aucune ne supprime ce que les autres écrivent.
+      const copies = readFileSync(log, "utf8").trim().split("\n");
+      expect(copies).toHaveLength(3);
+      for (const args of copies) expect(args).not.toContain("--delete");
+    });
+  }, 30_000);
 
   test("folder_is_copied_one_top_level_entry_at_a_time", async () => {
     await withTempDir(async (dir) => {

@@ -16,6 +16,8 @@ import {
   copyRowDetail,
   copyRowLabel,
   copySummary,
+  copyWorkerDetail,
+  copyWorkerLabel,
   counterLabel,
   countingLine,
   finishStepLabel,
@@ -118,6 +120,7 @@ export function ProgressCard({ progress: p, label, copyingTo }: ProgressCardProp
   const fraction = progressFraction(p);
   const counting = p.counting !== null && !p.counting.done;
   const copying = p.copy !== null && p.finishing === null;
+  const copyState = p.copy;
   let summary: string | null = null;
   let detail: string | null = null;
   if (p.phase === "waiting") {
@@ -167,15 +170,31 @@ export function ProgressCard({ progress: p, label, copyingTo }: ProgressCardProp
           )}
         </div>
       </div>
-      {copying && p.copy && (
+      {copying && copyState && (
         <div className={styles.workers}>
-          <WorkerRow
-            icon={FileUp}
-            label={copyRowLabel(p.copy)}
-            detail={copyRowDetail(p.copy, now)}
-            done={false}
-            stateLabel={t("backup.ui.in_progress")}
-          />
+          {copyState.workers.length > 0 && !copyState.restoring ? (
+            // Un rsync de copie par ligne (jusqu'à 4 en parallèle), dans l'ordre des dossiers.
+            copyState.workers.map((w, i) => (
+              <Fragment key={w.folderIndex}>
+                {i > 0 && <div className={styles.divider} />}
+                <WorkerRow
+                  icon={FileUp}
+                  label={copyWorkerLabel(copyState, w)}
+                  detail={copyWorkerDetail(w, now)}
+                  done={false}
+                  stateLabel={t("backup.ui.in_progress")}
+                />
+              </Fragment>
+            ))
+          ) : (
+            <WorkerRow
+              icon={FileUp}
+              label={copyRowLabel(copyState)}
+              detail={copyRowDetail(copyState, now)}
+              done={false}
+              stateLabel={t("backup.ui.in_progress")}
+            />
+          )}
           {counting &&
             (p.counting?.counters ?? []).map((c, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: un compteur par rang, fixe pendant le comptage.

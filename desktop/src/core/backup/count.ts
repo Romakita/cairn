@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import type { ProcessGroup } from "../process.ts";
-import { type CopyChunk, copyChunks, type RsyncBinary, runRsync } from "./rsync.ts";
+import { type CopyChunk, chunkPart, copyChunks, type RsyncBinary, runRsync } from "./rsync.ts";
 import type { BackupPart } from "./types.ts";
 
 /** Nombre de rsync parallèles pour compter les fichiers d'une partie. */
@@ -89,7 +89,7 @@ export async function countParts(
       try {
         const r = await runRsync(
           {
-            part,
+            part: chunkPart(part, chunk),
             dest: empty,
             linkDest: null,
             dryRun: true,

@@ -8,7 +8,7 @@
 //   dans la pile, fichiers trouvés), que le total d'une sauvegarde précédente soit connu ou non ;
 // - le pourcentage utilise le total connu jusqu'à la fin du nouveau comptage, puis le nouveau total ; il est
 //   plafonné à 99 et n'atteint 100 qu'à la fin réussie ;
-// - la copie indique la partie et le dossier en cours (« dossier n sur N ») ;
+// - la copie indique la partie et les dossiers en cours (« dossier n sur N »), un par rsync parallèle ;
 // - la finalisation liste ses étapes : liste, empreintes (avec %), version, échantillon, image, compactage/fermeture.
 
 import type { PermissionDenied } from "../full-disk-access.ts";
@@ -51,6 +51,17 @@ export interface CountingProgress {
   done: boolean;
 }
 
+/** Un rsync de copie parallèle : dossier (ou tranche de liste) qu'il copie, fichier courant. */
+export interface CopyWorkerProgress {
+  /** Dossier du premier niveau : rang à partir de 1, nom (`null` : fichiers du premier niveau). */
+  folderIndex: number;
+  folderName: string | null;
+  /** rsync dresse la liste du dossier (aucun fichier encore vu), depuis cette date (ms). */
+  listing: boolean;
+  listingSince: number | null;
+  current: string;
+}
+
 export interface CopyProgress {
   /** Partie en cours (`folders/x`, `home`…), rang à partir de 1 et nombre de parties. */
   part: string;
@@ -78,6 +89,8 @@ export interface CopyProgress {
    * `index` sur `count` (aucun fichier listé, `listing` reste vrai). Jamais hérité d'une mise à jour à l'autre.
    */
   restoring: { index: number; count: number } | null;
+  /** rsync de copie en cours, en parallèle (vide hors copie d'une partie en morceaux). */
+  workers: CopyWorkerProgress[];
 }
 
 export const FINISH_STEPS = ["listing", "checksums", "version", "sample", "image", "compact", "close"] as const;
@@ -292,7 +305,11 @@ export class DestinationTracker {
   }
 
   /** Avancement de la copie. */
-  copy(update: Partial<Omit<CopyProgress, "expected" | "percent" | "listingSince">>): void {
+  copy(
+    update: Partial<Omit<CopyProgress, "expected" | "percent" | "listingSince" | "workers">> & {
+      workers?: Array<Omit<CopyWorkerProgress, "listingSince">>;
+    },
+  ): void {
     this.state.preparing = null;
     const prev = this.state.copy;
     const next: CopyProgress = {
@@ -313,14 +330,23 @@ export class DestinationTracker {
       ...prev,
       ...update,
       restoring: update.restoring ?? null,
+      workers: [],
     };
+    // Chaque rsync parallèle garde sa date de début de liste tant qu'il reste sur le même dossier.
+    const now = this.now();
+    const prevWorkers = prev?.part === next.part ? prev.workers : [];
+    next.workers = (update.workers ?? (prev?.part === next.part ? prev.workers : [])).map((w) => {
+      const before = prevWorkers.find((x) => x.folderIndex === w.folderIndex);
+      const since = before?.listing ? before.listingSince : now;
+      return { ...w, listingSince: w.listing ? since : null };
+    });
     // Depuis quand rsync dresse la liste de ce dossier (ou récupère depuis cette copie) : gardé tant qu'il ne change pas.
     const sameFolder =
       prev &&
       prev.part === next.part &&
       prev.folderIndex === next.folderIndex &&
       prev.restoring?.index === next.restoring?.index;
-    next.listingSince = next.listing ? (sameFolder && prev.listing ? prev.listingSince : this.now()) : null;
+    next.listingSince = next.listing ? (sameFolder && prev.listing ? prev.listingSince : now) : null;
     this.state.copy = next;
     this.updateExpected();
     this.changed();
