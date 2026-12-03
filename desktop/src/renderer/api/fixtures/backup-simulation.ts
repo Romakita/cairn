@@ -88,6 +88,7 @@ function copy(progress: number, counted: boolean) {
     expected,
     percent: Math.min(99, Math.floor((processed / expected) * 100)),
     current: `${FOLDERS[folderIndex - 1] ?? ""}/src/item-${processed % 997}.ts`,
+    restoring: null,
   };
 }
 

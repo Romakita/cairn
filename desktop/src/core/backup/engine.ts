@@ -13,6 +13,7 @@ import { writeChecksums } from "./integrity.ts";
 import { type ManifestExtra, macOSVersionString, writeManifest } from "./manifest.ts";
 import { DestinationTracker } from "./progress.ts";
 import {
+  type CopyChunk,
   copyChunks,
   detectRsync,
   isPartialSummary,
@@ -20,6 +21,7 @@ import {
   type RsyncBinary,
   restoreMissing,
   runRsync,
+  skipChunks,
   WHOLE_PART,
   worstStatus,
 } from "./rsync.ts";
@@ -447,6 +449,9 @@ export class BackupEngine {
         let partBytes = 0;
         let status = 0;
         let allSucceeded = true;
+        // Morceaux copiés sans erreur : écartés de la récupération depuis les copies mises de côté (les reparcourir,
+        // des centaines de milliers de fichiers sur un NAS, prendrait des dizaines de minutes pour rien).
+        const copiedChunks: CopyChunk[] = [];
         const errorLines: string[] = [];
         const partDenied = denied.count;
         try {
@@ -504,6 +509,7 @@ export class BackupEngine {
             partBytes += r.bytes;
             status = worstStatus(status, r.status);
             if (r.status !== 0) allSucceeded = false;
+            else copiedChunks.push(chunk);
             if (r.errors) errorLines.push(r.errors);
             denied.merge(r.denied);
           }
@@ -547,11 +553,19 @@ export class BackupEngine {
           // une copie plus ancienne). Restauration en échec ou annulée : les copies restent pour la prochaine reprise.
           if (resumeLinkDests.length > 0) {
             if (!allSucceeded) {
-              for (const from of resumeLinkDests) {
-                const r = await restoreMissing(binary, from, dest, this.copyGroup);
+              const filters = skipChunks(copiedChunks);
+              for (const [i, from] of resumeLinkDests.entries()) {
+                tracker.copy({
+                  part: part.target,
+                  listing: true,
+                  current: "",
+                  restoring: { index: i + 1, count: resumeLinkDests.length },
+                });
+                const r = await restoreMissing(binary, from, dest, this.copyGroup, filters);
                 if (r.cancelled || this.cancelled) throw BackupError.cancelled();
                 if (r.status !== 0) throw BackupError.rsyncFailed(part.target, r.status, r.errors);
               }
+              tracker.copy({ part: part.target, listing: false, restoring: null });
             }
             await rm(path.join(work, RESUME_DIR, part.target), { recursive: true, force: true });
           }

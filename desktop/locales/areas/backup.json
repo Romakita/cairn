@@ -52,6 +52,8 @@
     "backup.ui.phase.preparing": "Preparing",
     "backup.ui.phases": "Backup steps",
     "backup.ui.progress_of": "Backup to {1}",
+    "backup.ui.restoring": "Recovery · set-aside copy {1} of {2}",
+    "backup.ui.restoring_detail": "Bringing back what could not be copied again, from an earlier attempt ({1}) — long on a NAS, nothing is wrong",
     "backup.ui.result.by_part": "Volume to copy by part",
     "backup.ui.result.denied": {
       "one": "{1} item couldn't be read: macOS denied access, so it wasn't backed up.",
@@ -152,6 +154,8 @@
     "backup.ui.phase.preparing": "Préparation",
     "backup.ui.phases": "Étapes de la sauvegarde",
     "backup.ui.progress_of": "Sauvegarde vers {1}",
+    "backup.ui.restoring": "Récupération · copie mise de côté {1} sur {2}",
+    "backup.ui.restoring_detail": "Reprise de ce qui n’a pas pu être recopié, depuis une tentative précédente ({1}) — long sur un NAS, rien d’anormal",
     "backup.ui.result.by_part": "Volume à copier par partie",
     "backup.ui.result.denied": {
       "one": "{1} élément n'a pas pu être lu : macOS en a refusé l'accès, il n'a pas été sauvegardé.",

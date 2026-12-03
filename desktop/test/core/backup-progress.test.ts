@@ -131,6 +131,21 @@ describe("backup-progress", () => {
       expect(t.snapshot().copy?.folderName).toBeNull(); // fichiers du premier niveau
     });
 
+    test("récupération depuis les copies mises de côté : copie n sur N, depuis quand, jamais héritée", () => {
+      let clock = 1000;
+      const t = new DestinationTracker("a", false, () => {}, { throttleMs: 0, now: () => clock });
+      t.copy({ part: "folders/w", folderIndex: 3, folderCount: 3, listing: true });
+      clock = 2000;
+      t.copy({ part: "folders/w", listing: true, restoring: { index: 1, count: 2 } });
+      expect(t.snapshot().copy?.restoring).toEqual({ index: 1, count: 2 });
+      expect(t.snapshot().copy?.listingSince).toBe(2000); // pas depuis la liste du dossier 3
+      clock = 3000;
+      t.copy({ part: "folders/w", listing: true, restoring: { index: 2, count: 2 } });
+      expect(t.snapshot().copy?.listingSince).toBe(3000);
+      t.copy({ part: "folders/x", partIndex: 2 }); // partie suivante, sans `restoring`
+      expect(t.snapshot().copy?.restoring).toBeNull();
+    });
+
     test("étapes de finalisation dans l'ordre, avec leur avancement", () => {
       const t = new DestinationTracker("a", false, () => {}, { throttleMs: 0 });
       t.startCounting(null);

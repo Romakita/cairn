@@ -90,6 +90,16 @@ export async function copyChunks(part: BackupPart): Promise<CopyChunk[]> {
   return chunks;
 }
 
+/**
+ * Règles qui écartent d'un rsync les entrées du premier niveau des morceaux donnés (`--include=/x` → `--exclude=/x`) :
+ * tout le reste passe, y compris ce qui n'est plus à la source. Un morceau sans filtre (toute la partie) n'écarte rien.
+ */
+export function skipChunks(chunks: readonly CopyChunk[]): string[] {
+  return chunks.flatMap((c) =>
+    c.filters.filter((f) => f.startsWith("--include=/") && !f.endsWith("/**")).map((f) => `--exclude=${f.slice(10)}`),
+  );
+}
+
 /** Options d'un rsync de partie. */
 export interface RsyncRequest {
   part: BackupPart;
@@ -345,8 +355,10 @@ export async function restoreMissing(
   from: string,
   dest: string,
   group?: ProcessGroup,
+  filters: readonly string[] = [],
 ): Promise<{ status: number; errors: string; cancelled: boolean }> {
-  const r = await start(binary.path, [ARCHIVE, "--ignore-existing", `--link-dest=${from}`, `${from}/`, `${dest}/`], {
+  const args = [ARCHIVE, "--ignore-existing", ...filters, `--link-dest=${from}`, `${from}/`, `${dest}/`];
+  const r = await start(binary.path, args, {
     group,
     captureStdout: false,
     onData: () => {},

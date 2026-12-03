@@ -73,6 +73,11 @@ export interface CopyProgress {
   /** 0 à 99 pendant la copie, 100 à la fin réussie ; `null` sans total. */
   percent: number | null;
   current: string;
+  /**
+   * Reprise après un échec partiel : récupération de ce qui n'a pas pu être recopié depuis la copie mise de côté
+   * `index` sur `count` (aucun fichier listé, `listing` reste vrai). Jamais hérité d'une mise à jour à l'autre.
+   */
+  restoring: { index: number; count: number } | null;
 }
 
 export const FINISH_STEPS = ["listing", "checksums", "version", "sample", "image", "compact", "close"] as const;
@@ -307,9 +312,14 @@ export class DestinationTracker {
       current: "",
       ...prev,
       ...update,
+      restoring: update.restoring ?? null,
     };
-    // Depuis quand rsync dresse la liste de ce dossier : gardé tant que le dossier ne change pas.
-    const sameFolder = prev && prev.part === next.part && prev.folderIndex === next.folderIndex;
+    // Depuis quand rsync dresse la liste de ce dossier (ou récupère depuis cette copie) : gardé tant qu'il ne change pas.
+    const sameFolder =
+      prev &&
+      prev.part === next.part &&
+      prev.folderIndex === next.folderIndex &&
+      prev.restoring?.index === next.restoring?.index;
     next.listingSince = next.listing ? (sameFolder && prev.listing ? prev.listingSince : this.now()) : null;
     this.state.copy = next;
     this.updateExpected();
