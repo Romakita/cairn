@@ -162,9 +162,11 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
   const [plan, setPlan] = useState<RestorePlanView | null>(null);
   // Nom et machine : deux machines peuvent avoir une version du même nom.
   const [version, setVersion] = useState<{ name: string; machine: string } | undefined>(undefined);
-  const versionArgs = version
-    ? { version: version.name, versionMachine: version.machine, ...(acceptIncomplete ? { acceptIncomplete } : {}) }
-    : {};
+  // `acceptIncomplete` vaut aussi sans version : version inachevée ouverte directement comme dossier.
+  const versionArgs = {
+    ...(version ? { version: version.name, versionMachine: version.machine } : {}),
+    ...(acceptIncomplete ? { acceptIncomplete } : {}),
+  };
   const [parts, setParts] = useState<Set<RestorePart>>(() => new Set<RestorePart>(["tools", "home", "ai"]));
   const [folders, setFolders] = useState<string[]>([]);
   const [targets, setTargets] = useState<Record<string, string>>({});
@@ -206,7 +208,7 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
     setPlan(null);
     const p = await call({ source: src });
     if (!p || p.needsPassword) return;
-    goTo(p.versions.length > 0 || p.images.length > 0 ? 1 : 2);
+    goTo(p.needsIncompleteConfirmation || p.versions.length > 0 || p.images.length > 0 ? 1 : 2);
   };
 
   // Arrivée depuis « Restaurer cette sauvegarde » : destination et image présélectionnées, ouvertes une fois par demande.
@@ -271,9 +273,10 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
 
   /** Version inachevée : avertissement accepté, son contenu s'ouvre. */
   const continueIncomplete = async () => {
-    if (!source || !version) return;
+    if (!source) return;
     setAcceptIncomplete(true);
-    const p = await call({ source, version: version.name, versionMachine: version.machine, acceptIncomplete: true });
+    const chosen = version ? { version: version.name, versionMachine: version.machine } : {};
+    const p = await call({ source, ...chosen, acceptIncomplete: true });
     if (p?.details) goTo(2);
   };
 
@@ -511,25 +514,25 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
           </span>
           {access !== "open" && <Badge tone={ACCESS_TONE[access]}>{t(`restore.ui.access.${access}`)}</Badge>}
         </div>
-        {access === "open" &&
-          (g.versions.length === 0 ? (
-            <p className={styles.machineNote}>{t("cli.restore.no_version")}</p>
-          ) : (
-            <ul className={styles.versions}>
-              {g.versions.map((v) => (
-                <li
-                  key={`${v.machine}/${v.name}`}
-                  data-chosen={(v.name === plan?.version && v.machine === plan?.versionMachine) || undefined}
-                >
-                  <FolderRow
-                    name={[formatDate(v.date), versionStatus(v)].filter(Boolean).join(" · ")}
-                    icon={History}
-                    onOpen={() => void chooseVersion(v.name, v.machine)}
-                  />
-                </li>
-              ))}
-            </ul>
-          ))}
+        {/* Versions lisibles (en clair, ou de l'image ouverte), même si l'image de la machine reste verrouillée. */}
+        {g.versions.length === 0 ? (
+          access === "open" && <p className={styles.machineNote}>{t("cli.restore.no_version")}</p>
+        ) : (
+          <ul className={styles.versions}>
+            {g.versions.map((v) => (
+              <li
+                key={`${v.machine}/${v.name}`}
+                data-chosen={(v.name === plan?.version && v.machine === plan?.versionMachine) || undefined}
+              >
+                <FolderRow
+                  name={[formatDate(v.date), versionStatus(v)].filter(Boolean).join(" · ")}
+                  icon={History}
+                  onOpen={() => void chooseVersion(v.name, v.machine)}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
         {(access === "locked" || access === "wrongPassword") && (
           <div className={styles.machineBody}>
             <span className={styles.hint}>
@@ -585,7 +588,7 @@ export function RestoreScreen({ navigate, request }: ScreenProps) {
       {plan && plan.versions.length === 0 && plan.images.length === 0 && (
         <p className={styles.lead}>{t("cli.restore.no_version")}</p>
       )}
-      {plan?.needsIncompleteConfirmation && version && (
+      {plan?.needsIncompleteConfirmation && (
         <Banner
           tone="warning"
           icon={TriangleAlert}

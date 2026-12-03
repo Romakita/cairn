@@ -41,6 +41,8 @@ export interface RestoreSource {
   toolsDir: string | null;
   /** Home de la machine d'origine (`source` de la partie `home`, ou `home=` hérité). */
   originalHome: string | null;
+  /** Version inachevée (`.incomplete-…`) : restaurable seulement après un avertissement accepté. */
+  incomplete?: boolean;
 }
 
 /** Architecture de cette machine, comme `uname -m` (même valeur que le champ `arch` du manifest). */
@@ -154,11 +156,12 @@ async function openLegacy(dir: string, text: string): Promise<RestoreSource> {
   };
 }
 
-async function subdirs(dir: string): Promise<string[]> {
+/** Sous-dossiers triés ; `hidden` garde les noms en `.` (dossier suivi `~/.config` sauvegardé sous `folders/.config`). */
+async function subdirs(dir: string, hidden = false): Promise<string[]> {
   try {
     const out: string[] = [];
     for (const n of (await readdir(dir)).sort(byCodePoint)) {
-      if (!n.startsWith(".") && (await stat(path.join(dir, n))).isDirectory()) out.push(n);
+      if ((hidden || !n.startsWith(".")) && (await stat(path.join(dir, n))).isDirectory()) out.push(n);
     }
     return out;
   } catch {
@@ -177,7 +180,7 @@ async function openIncomplete(dir: string): Promise<RestoreSource> {
   const ref = last === undefined ? null : await readManifest(path.join(versions, last));
   const parts = stringParts(ref?.parts);
   const origin = (target: string) => parts.find((p) => p.target === target)?.source;
-  const folders: RestoreFolder[] = (await subdirs(path.join(dir, "folders"))).map((name) => ({
+  const folders: RestoreFolder[] = (await subdirs(path.join(dir, "folders"), true)).map((name) => ({
     name,
     originalPath: origin(`folders/${name}`) ?? path.join(os.homedir(), name),
     dir: path.join(dir, "folders", name),
@@ -195,6 +198,7 @@ async function openIncomplete(dir: string): Promise<RestoreSource> {
     aiTools: await subdirs(path.join(dir, "ai")),
     toolsDir: (await exists(tools)) ? tools : null,
     originalHome: parts.find((p) => p.kind === "home")?.source ?? null,
+    incomplete: true,
   };
 }
 

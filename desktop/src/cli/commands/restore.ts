@@ -153,6 +153,11 @@ export async function restore({ args, store, io, context }: CommandEnv): Promise
   }
   const o = parse(args, (a) => io.err(t("cli.unknown_option", a)));
   if (!o) return Exit.usage;
+  // `--list` et `--machine` portent sur une destination : avec `--from`, refusés avant toute restauration.
+  if (o.from !== undefined && (o.list || o.machine !== undefined)) {
+    io.err(t("cli.restore.from_conflict"));
+    return Exit.usage;
+  }
   const ask = context.askPassword ?? askHidden;
 
   // Source : dossier donné, ou version d'une destination configurée.
@@ -186,13 +191,14 @@ export async function restore({ args, store, io, context }: CommandEnv): Promise
         return Exit.failure;
       }
       sourceDir = choice.path;
-      if (all.find((v) => v.path === sourceDir)?.status === "incomplete") io.err(t("cli.restore.incomplete_warning"));
     }
     const source = await openRestoreSource(sourceDir);
     if (!source) {
       io.err(t("cli.restore.unknown_format", sourceDir));
       return Exit.failure;
     }
+    // Version inachevée, choisie sur la destination ou donnée avec `--from` : des fichiers peuvent manquer.
+    if (source.incomplete) io.err(t("cli.restore.incomplete_warning"));
     return await restoreFrom(source, o, { store, io, context, args });
   } finally {
     await catalog?.close().catch(() => {});

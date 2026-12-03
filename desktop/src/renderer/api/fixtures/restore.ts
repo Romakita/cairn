@@ -25,7 +25,8 @@ function versionName(d: Date): string {
 
 /** Images de l'ancien Mac et d'un Mac de l'atelier (sauvegarde en cours sur lui : image occupée), Mac neuf seulement. */
 export const OLD_IMAGE = `cairn-${OLD_MAC}.sparsebundle`;
-export const BUSY_IMAGE = "cairn-Mac-mini-atelier.sparsebundle";
+const BUSY_MACHINE = "Mac-mini-atelier";
+export const BUSY_IMAGE = `cairn-${BUSY_MACHINE}.sparsebundle`;
 /** Mot de passe de l'image de l'ancien Mac dans l'API d'exemple. */
 export const OLD_IMAGE_PASSWORD = "secret";
 
@@ -40,8 +41,18 @@ export function fixtureVersions(
   oldUnlocked = true,
 ): RestoreVersionView[] {
   if (newMac) {
-    if (!oldUnlocked) return [];
-    return [0, 1, 2, 3, 9, 16].map((days, i) => {
+    // Le Mac de l'atelier a une ancienne version en clair (avant le chiffrement) : lisible malgré son image occupée.
+    const plain = daysAgo(40, 2);
+    const atelier: RestoreVersionView = {
+      name: versionName(plain),
+      machine: BUSY_MACHINE,
+      date: plain.getTime(),
+      status: "complete",
+      image: null,
+      thisMac: false,
+    };
+    if (!oldUnlocked) return [atelier];
+    const old = [0, 1, 2, 3, 9, 16].map((days, i): RestoreVersionView => {
       const date = daysAgo(days + 1, 2);
       return {
         name: i === 0 ? `.incomplete-${versionName(date)}` : versionName(date),
@@ -52,6 +63,7 @@ export function fixtureVersions(
         thisMac: false,
       };
     });
+    return [...old, atelier];
   }
   const d = state.destinations.find((x) => x.id === destination);
   return (d?.history.versions ?? []).map((v) => ({
@@ -87,7 +99,7 @@ export function fixtureImages(
     },
     {
       name: BUSY_IMAGE,
-      machine: "Mac-mini-atelier",
+      machine: BUSY_MACHINE,
       thisMac: false,
       access: "busy",
       error: t("destination.error.image_busy", BUSY_IMAGE),
@@ -204,6 +216,7 @@ export function fixturePlan(
   }
   const info = details(newMac, args.targets ?? {});
   info.date = chosen?.date ?? daysAgo(1).getTime();
+  if (chosen) info.machine = chosen.machine;
   const want = (p: RestorePart) => (args.parts ?? ["tools", "home"]).includes(p);
   const ai = want("ai") ? info.aiTools.map((x) => x.id).filter((id) => !args.tools || args.tools.includes(id)) : [];
   const folders = want("folders") ? info.folders.filter((f) => !args.folders || args.folders.includes(f.name)) : [];
