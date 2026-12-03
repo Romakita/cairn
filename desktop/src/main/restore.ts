@@ -151,6 +151,7 @@ export class RestoreController {
   private async open(args: RestorePlanArgs): Promise<OpenedSource | "share"> {
     const key = sourceKey(args.source);
     if (this.opened?.key === key) {
+      await this.opened.catalog?.refresh();
       await this.unlock(this.opened, args);
       return this.opened;
     }
@@ -248,12 +249,13 @@ export class RestoreController {
       version = chosen?.version ?? null;
       versionMachine = chosen?.machine ?? null;
     }
-    // Version inachevée : avertissement à accepter avant d'en montrer le contenu et le récapitulatif.
-    if (chosen?.status === "incomplete" && !args.acceptIncomplete) {
-      return this.remember({ ...listed, version, versionMachine, needsIncompleteConfirmation: true }, null);
-    }
     const source = await openRestoreSource(dir);
     if (!source) throw new ApiError("failed", t("cli.restore.unknown_format", dir));
+    // Version inachevée, choisie dans la liste ou ouverte directement comme dossier : avertissement à accepter avant
+    // d'en montrer le contenu et le récapitulatif.
+    if ((chosen?.status === "incomplete" || source.incomplete) && !args.acceptIncomplete) {
+      return this.remember({ ...listed, version, versionMachine, needsIncompleteConfirmation: true }, null);
+    }
 
     const want = (p: RestorePart) => (args.parts ?? ["tools", "home"]).includes(p);
     const plan: RestorePlan = {

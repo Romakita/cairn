@@ -255,6 +255,15 @@ export class SparseImage {
     return this.attach(provided, true);
   }
 
+  /**
+   * Point de montage emprunté toujours attaché ? La sauvegarde qui l'a attaché le détache en finissant : le catalogue
+   * doit alors rouvrir l'image lui-même. Toujours vrai pour un montage attaché par cette instance.
+   */
+  async borrowedStillAttached(): Promise<boolean> {
+    if (!this.borrowed || this.mountPoint === null) return true;
+    return (await attachedMountPoint(this.hdiutil, this.path)) === this.mountPoint;
+  }
+
   /** Monte l'image (invisible dans le Finder), en lecture seule si demandé, et renvoie son point de montage. */
   async attach(provided?: string | null, readonly = false): Promise<string> {
     const args = ["attach", "-nobrowse", "-noautoopen", "-plist", this.path];

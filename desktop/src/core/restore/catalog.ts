@@ -121,6 +121,21 @@ export class RestoreCatalog {
     return entry.access;
   }
 
+  /**
+   * Revalide les images ouvertes sur un montage emprunté (sauvegarde en cours sur ce Mac) : détachées depuis par la
+   * sauvegarde, elles sont rouvertes en lecture seule (Trousseau), sinon notées verrouillées ou en erreur, jamais
+   * laissées « ouvertes » sur un chemin disparu.
+   */
+  async refresh(): Promise<void> {
+    for (const entry of this.images.values()) {
+      if (entry.access !== "open" || (await entry.image.borrowedStillAttached())) continue;
+      await entry.image.detach();
+      entry.access = "locked";
+      entry.versions = [];
+      await this.attach(entry, null);
+    }
+  }
+
   /** Images de la destination, triées par nom. */
   imageList(): CatalogImage[] {
     return [...this.images.values()].map(({ name, machine, access, error }) => ({ name, machine, access, error }));
