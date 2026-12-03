@@ -210,7 +210,11 @@ export const feedback = (): Story[] => [
     component: "EmptyState",
     width: 560,
     controls: [
-      { kind: "text", key: "label", default: "Analyzing workspaces + 1…" },
+      {
+        kind: "text",
+        key: "label",
+        default: s("scan.progress_title", s("storage.scan.folders_more", "workspaces", 1)),
+      },
       { kind: "toggle", key: "known", default: true },
       { kind: "number", key: "percent", min: 0, max: 100, default: 42 },
     ],
